@@ -370,6 +370,8 @@ class RadioTranscriptionsCard extends HTMLElement {
       return;
     }
     audio.pause();
+    // Until the new link is signed, the loaded recording belongs to the previous row.
+    audio.removeAttribute("src");
     this._active?.classList.remove("active", "playing");
     this._active = li;
     li.classList.add("active");

@@ -175,6 +175,22 @@ const nearHoursAgo = (iso, h) => Math.abs(Date.parse(iso) - (now - h * 60 * m)) 
   await tick();
   ok("a recording that can't load shows a warning icon", broken.shadowRoot.querySelector("li.row button ha-icon").getAttribute("icon") === "mdi:alert-circle-outline");
   broken.remove();
+  const signed = [];
+  const flaky = make({ entity: ENTITY }, hass({ callWS: async ({ media_content_id: id }) => {
+    signed.push(id);
+    if (signed.length === 2) throw new Error("offline");
+    return { url: id.split("/").pop() };
+  } }));
+  push([row(1, "A"), row(2, "B")]);
+  Object.defineProperty(flaky._audio, "error", { get: () => null });
+  flaky._audio.play = async () => {};
+  const [rowA, rowB] = flaky.shadowRoot.querySelectorAll("li.row button");
+  for (const button of [rowA, rowB, rowB]) {
+    button.click();
+    await tick();
+  }
+  ok("retrying a recording that failed to sign plays that recording", signed.length === 3 && flaky._audio.src.endsWith("/2.wav"));
+  flaky.remove();
   const entry = (window.customCards || []).find((c) => c.type === "radio-transcriptions-card");
   ok("listed in the card picker", entry?.preview === true && entry.documentationURL === "https://github.com/sneak-it/ha-radio-transcription-card" && !!entry.name);
   const Card = customElements.get("radio-transcriptions-card"), form = Card.getConfigForm?.() || { schema: [] };
