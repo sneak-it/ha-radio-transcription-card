@@ -179,6 +179,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     const tz = this._hass.config?.time_zone;
     this._time = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
     this._date = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    this._day = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long" });
     this._audio = new Audio();
     for (const ev of ["play", "pause", "ended", "timeupdate", "durationchange", "error"]) {
       this._audio.addEventListener(ev, () => this._sync());
@@ -204,15 +205,18 @@ class RadioTranscriptionsCard extends HTMLElement {
     this._freq.hidden = !show_frequency || !freq;
 
     const today = this._date.format(Date.now());
+    // Date-only strings parse as UTC midnight, so this is exactly one calendar day back, DST or not.
+    const yesterday = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
     const rows = new Map();
     const nodes = [];
     if (!this._hass.states[entity]) nodes.push(this._note("empty", `${entity} not found. Choose the add-on's Radio Transcription sensor.`));
     else if (this._loadError) nodes.push(this._note("empty", `Couldn't load history for ${entity}.`));
     else {
+      let lastDay = today;
       for (const { e, isNew } of shown) {
-        if (!nodes.some((n) => n.classList.contains("day")) && this._date.format(Date.parse(e.timestamp)) !== today) {
-          nodes.push(this._note("day", "Yesterday"));
-        }
+        const ts = Date.parse(e.timestamp), d = this._date.format(ts);
+        if (d !== lastDay) nodes.push(this._note("day", d === yesterday ? "Yesterday" : this._day.format(ts)));
+        lastDay = d;
         const k = key(e);
         const row = this._rows.get(k) || this._row(e, isNew);
         rows.set(k, row);

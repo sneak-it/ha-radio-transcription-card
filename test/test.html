@@ -102,6 +102,15 @@ const nearHoursAgo = (iso, h) => Math.abs(Date.parse(iso) - (now - h * 60 * m)) 
   push([row(5, "a"), row(6, "b")]);
   ok("cleared fields fall back to defaults", o.querySelector("h2").textContent === "Radio transcriptions" && o.querySelector(".count").textContent === "2 transmissions in the last 24 hours");
   opts.remove();
+  const day = (n) => new Date(Date.parse(new Date().toISOString().slice(0, 10)) - n * 864e5).toISOString().slice(0, 10);
+  const at = (date, time, text) => ({ s: text, lu: 0, a: { text, frequency: "155.1075", timestamp: `${date}T${time}Z` } });
+  const days = make({ entity: ENTITY, hours_to_show: 96 }, hass({ config: { time_zone: "UTC" } }));
+  push([at(day(2), "12:00:00", "two days ago"), at(day(1), "12:00:00", "yesterday"), at(day(0), "00:00:01", "today")]);
+  const items = [...days.shadowRoot.querySelectorAll("li")];
+  const dividers = items.filter((li) => li.classList.contains("day")).map((li) => li.textContent);
+  ok("a divider for each earlier day", items.map((li) => li.classList.contains("day") ? "D" : li.querySelector("p")?.textContent).join("|") === "today|D|yesterday|D|two days ago"
+    && dividers[0] === "Yesterday" && dividers[1] && dividers[1] !== "Yesterday");
+  days.remove();
   const empty = make({ entity: ENTITY });
   push([]);
   ok("empty state", empty.shadowRoot.querySelector("li.empty").textContent === "No transmissions in the last 24 hours.");
