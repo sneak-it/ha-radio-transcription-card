@@ -1,9 +1,8 @@
 # Radio Transcription Card
 
 A Home Assistant dashboard card for
-[RTL-FM Transcriber](https://github.com/sneak-it/ha-rtl-fm-transcriber): the last
-24 hours of radio transcriptions, newest first, with each recording playable in
-place. Recordings play through links Home Assistant signs when you press play,
+[RTL-FM Transcriber](https://github.com/sneak-it/ha-rtl-fm-transcriber): recent
+radio transcriptions, newest first, with each recording playable in place. Recordings play through links Home Assistant signs when you press play,
 so they stay behind its login.
 
 ![The card in light and dark themes, with one recording playing](https://raw.githubusercontent.com/sneak-it/ha-radio-transcription-card/main/images/preview.png)
@@ -19,13 +18,32 @@ is registered for you; reload the browser afterwards.
 
 ## Use
 
-It reads the `sensor.radio_transcription_history` template sensor from the app's
-[configuration.yaml](https://github.com/sneak-it/ha-rtl-fm-transcriber/blob/main/home-assistant/configuration.yaml).
-Playback needs `audio_recording: true` in the app.
+Add the card from the dashboard's card picker and set it up in the visual
+editor, or in YAML.
+
+It shows the history of the app's **Radio Transcription** sensor, which the app
+creates through MQTT discovery on its "RTL-FM Scanner" device. Keep that sensor
+in the recorder; it is by default. The recorder decides how far back history
+goes: 10 days, unless you change its `purge_keep_days`.
+
+Playback needs `audio_recording: true` in the app. Transmissions older than the
+app's `audio_retention_days` still show their text, but can't be played.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `entity` | required | The app's Radio Transcription sensor. |
+| `title` | `Radio transcriptions` | Card title. |
+| `hours_to_show` | `24` | How many hours back to show. |
+| `max_transmissions` | no maximum | The most transmissions to list. |
+| `show_frequency` | `true` | Show the frequency badge. |
 
 ```yaml
 type: custom:radio-transcriptions-card
-entity: sensor.radio_transcription_history # optional; this is the default
+entity: sensor.rtl_fm_scanner_155_1075mhz_radio_transcription
+title: Radio transcriptions
+hours_to_show: 24
+max_transmissions: 50
+show_frequency: true
 ```
 
 ## Support

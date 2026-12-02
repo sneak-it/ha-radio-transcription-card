@@ -1,4 +1,4 @@
-// Radio transcriptions card: recent transmissions from the add-on sensor's history,
+// Radio transcriptions card: recent transmissions from the app sensor's history,
 // newest first. Recordings play through links Home Assistant signs on demand, so
 // they stay behind its login.
 
@@ -74,11 +74,43 @@ class RadioTranscriptionsCard extends HTMLElement {
   _transmissions = new Map();
   _onReady = () => this._subscribe();
 
+  static getConfigForm() {
+    const labels = { title: "Title", hours_to_show: "Time period", max_transmissions: "Maximum transmissions", show_frequency: "Show frequency" };
+    const helpers = {
+      hours_to_show: "Hours back to show. The recorder decides how far back history goes (10 days by default).",
+      max_transmissions: "Leave empty for no maximum.",
+    };
+    return {
+      schema: [
+        { name: "entity", required: true, selector: { entity: { filter: { domain: "sensor", integration: "mqtt" } } } },
+        { name: "title", selector: { text: {} } },
+        {
+          type: "grid",
+          name: "",
+          schema: [
+            { name: "hours_to_show", default: 24, selector: { number: { min: 1, step: 1, mode: "box", unit_of_measurement: "hours" } } },
+            { name: "max_transmissions", selector: { number: { min: 1, step: 1, mode: "box" } } },
+          ],
+        },
+        { name: "show_frequency", default: true, selector: { boolean: {} } },
+      ],
+      computeLabel: (s) => labels[s.name],
+      computeHelper: (s) => helpers[s.name],
+    };
+  }
+
+  static getStubConfig(hass) {
+    const ours = Object.values(hass.entities || {})
+      .filter((e) => e.entity_id.startsWith("sensor.") && hass.devices?.[e.device_id]?.manufacturer === "RTL-FM Transcriber")
+      .map((e) => e.entity_id);
+    return { entity: ours.find((id) => id.endsWith("_radio_transcription")) || ours[0] || "" };
+  }
+
   setConfig(config) {
     // The editor clears a field to undefined, null or "".
     const set = (v) => v !== undefined && v !== null && v !== "";
     const { entity, title, hours_to_show: hours, max_transmissions: max, show_frequency: freq } = config;
-    if (typeof entity !== "string" || !entity) throw new Error("Set entity to the add-on's Radio Transcription sensor.");
+    if (typeof entity !== "string" || !entity) throw new Error("Set entity to the app's Radio Transcription sensor.");
     if (set(title) && typeof title !== "string") throw new Error("title must be text.");
     if (set(hours) && !(Number.isFinite(hours) && hours > 0)) throw new Error("hours_to_show must be a number greater than 0.");
     if (set(max) && !(Number.isInteger(max) && max >= 1)) throw new Error("max_transmissions must be a whole number of 1 or more.");
@@ -209,7 +241,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     const yesterday = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
     const rows = new Map();
     const nodes = [];
-    if (!this._hass.states[entity]) nodes.push(this._note("empty", `${entity} not found. Choose the add-on's Radio Transcription sensor.`));
+    if (!this._hass.states[entity]) nodes.push(this._note("empty", `${entity} not found. Choose the app's Radio Transcription sensor.`));
     else if (this._loadError) nodes.push(this._note("empty", `Couldn't load history for ${entity}.`));
     else {
       let lastDay = today;
@@ -305,4 +337,12 @@ class RadioTranscriptionsCard extends HTMLElement {
 
 if (!customElements.get("radio-transcriptions-card")) {
   customElements.define("radio-transcriptions-card", RadioTranscriptionsCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "radio-transcriptions-card",
+    name: "Radio transcriptions",
+    description: "Transcribed radio transmissions from RTL-FM Transcriber, with playback.",
+    preview: true,
+    documentationURL: "https://github.com/sneak-it/ha-radio-transcription-card",
+  });
 }
