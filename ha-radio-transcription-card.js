@@ -75,10 +75,27 @@ class RadioTranscriptionsCard extends HTMLElement {
   _onReady = () => this._subscribe();
 
   setConfig(config) {
-    if (typeof config.entity !== "string" || !config.entity) {
-      throw new Error("Set entity to the add-on's Radio Transcription sensor.");
+    // The editor clears a field to undefined, null or "".
+    const set = (v) => v !== undefined && v !== null && v !== "";
+    const { entity, title, hours_to_show: hours, max_transmissions: max, show_frequency: freq } = config;
+    if (typeof entity !== "string" || !entity) throw new Error("Set entity to the add-on's Radio Transcription sensor.");
+    if (set(title) && typeof title !== "string") throw new Error("title must be text.");
+    if (set(hours) && !(Number.isFinite(hours) && hours > 0)) throw new Error("hours_to_show must be a number greater than 0.");
+    if (set(max) && !(Number.isInteger(max) && max >= 1)) throw new Error("max_transmissions must be a whole number of 1 or more.");
+    if (set(freq) && typeof freq !== "boolean") throw new Error("show_frequency must be true or false.");
+    const prev = this._config;
+    this._config = {
+      entity,
+      title: title || "Radio transcriptions",
+      hours_to_show: set(hours) ? hours : 24,
+      max_transmissions: set(max) ? max : undefined,
+      show_frequency: freq ?? true,
+    };
+    if (prev && (prev.entity !== entity || prev.hours_to_show !== this._config.hours_to_show)) {
+      this._transmissions.clear();
+      this._subscribe();
     }
-    this._config = { entity: config.entity, hours_to_show: 24 };
+    this._render();
   }
 
   getCardSize() {
@@ -152,12 +169,12 @@ class RadioTranscriptionsCard extends HTMLElement {
       <ha-card>
         <header>
           <div class="badge"><ha-icon icon="mdi:radio-handheld"></ha-icon></div>
-          <div><h2>Radio transcriptions</h2><p class="count"></p></div>
+          <div><h2></h2><p class="count"></p></div>
           <span class="freq"></span>
         </header>
         <ol></ol>
       </ha-card>`;
-    [this._count, this._freq, this._feed] = ["p.count", ".freq", "ol"].map((s) => root.querySelector(s));
+    [this._title, this._count, this._freq, this._feed] = ["h2", "p.count", ".freq", "ol"].map((s) => root.querySelector(s));
     this._rows = new Map();
     const tz = this._hass.config?.time_zone;
     this._time = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -171,14 +188,20 @@ class RadioTranscriptionsCard extends HTMLElement {
   _render() {
     if (!this._hass || !this._config) return;
     if (!this._feed) this._build();
-    const { entity, hours_to_show } = this._config;
+    const { entity, title, hours_to_show, max_transmissions, show_frequency } = this._config;
     const cutoff = Date.now() - hours_to_show * 3600000;
     for (const [k, t] of this._transmissions) if (!(Date.parse(t.e.timestamp) > cutoff)) this._transmissions.delete(k);
     const recent = [...this._transmissions.values()].sort((x, y) => Date.parse(y.e.timestamp) - Date.parse(x.e.timestamp));
-    this._count.textContent = `${recent.length} transmission${recent.length === 1 ? "" : "s"} in the last 24 hours`;
+    const shown = max_transmissions ? recent.slice(0, max_transmissions) : recent;
+    const period = hours_to_show === 1 ? "the last hour" : `the last ${hours_to_show} hours`;
+    const n = recent.length;
+    this._title.textContent = title;
+    this._count.textContent = shown.length < n
+      ? `${shown.length} of ${n} transmissions in ${period}`
+      : `${n} transmission${n === 1 ? "" : "s"} in ${period}`;
     const freq = recent[0]?.e.frequency;
     this._freq.textContent = `${freq} MHz`;
-    this._freq.hidden = !freq;
+    this._freq.hidden = !show_frequency || !freq;
 
     const today = this._date.format(Date.now());
     const rows = new Map();
@@ -186,7 +209,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     if (!this._hass.states[entity]) nodes.push(this._note("empty", `${entity} not found. Choose the add-on's Radio Transcription sensor.`));
     else if (this._loadError) nodes.push(this._note("empty", `Couldn't load history for ${entity}.`));
     else {
-      for (const { e, isNew } of recent) {
+      for (const { e, isNew } of shown) {
         if (!nodes.some((n) => n.classList.contains("day")) && this._date.format(Date.parse(e.timestamp)) !== today) {
           nodes.push(this._note("day", "Yesterday"));
         }
@@ -195,7 +218,7 @@ class RadioTranscriptionsCard extends HTMLElement {
         rows.set(k, row);
         nodes.push(row);
       }
-      if (!recent.length) nodes.push(this._note("empty", "No transmissions in the last 24 hours."));
+      if (!recent.length) nodes.push(this._note("empty", `No transmissions in ${period}.`));
     }
     this._rows = rows;
     // One call, so a playing row is moved rather than removed and keeps playing.
