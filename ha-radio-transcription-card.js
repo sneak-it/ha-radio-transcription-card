@@ -10,12 +10,13 @@ const STYLE = `
     color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 18%, transparent);
   }
   h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.3; }
-  .count { margin: 0; font-size: 13px; color: var(--secondary-text-color); }
+  .count { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 13px; color: var(--secondary-text-color); --mdc-icon-size: 16px; }
+  .count span + ha-icon { margin-left: 8px; }
   .freq {
     margin-left: auto; padding: 3px 10px; border: 1px solid var(--divider-color); border-radius: 999px;
     font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; white-space: nowrap;
   }
-  .freq[hidden] { display: none; }
+  .freq[hidden], .count[hidden] { display: none; }
   ol {
     list-style: none; margin: 0; padding: 0 8px 8px; max-height: 420px; overflow-y: auto;
     scrollbar-width: thin; border-top: 1px solid var(--divider-color);
@@ -47,6 +48,8 @@ const STYLE = `
   p.text { margin: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
   li.day, li.empty { padding: 12px 8px 4px; font-size: 13px; color: var(--secondary-text-color); }
   li.empty { padding: 24px 8px 16px; text-align: center; }
+  .spin { --mdc-icon-size: 32px; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   button {
     display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: none;
     border-radius: 50%; cursor: pointer; color: var(--primary-color); --mdc-icon-size: 20px;
@@ -80,7 +83,6 @@ class RadioTranscriptionsCard extends HTMLElement {
   };
 
   static getConfigForm() {
-    const labels = { title: "Title", hours_to_show: "Time period", max_transmissions: "Maximum transmissions", show_frequency: "Show frequency" };
     const helpers = {
       hours_to_show: "Hours back to show. The recorder decides how far back history goes (10 days by default).",
       max_transmissions: "Leave empty for no maximum.",
@@ -93,13 +95,14 @@ class RadioTranscriptionsCard extends HTMLElement {
           type: "grid",
           name: "",
           schema: [
-            { name: "hours_to_show", default: 24, selector: { number: { min: 1, step: 1, mode: "box", unit_of_measurement: "hours" } } },
+            { name: "hours_to_show", default: 24, selector: { number: { min: 1, step: 1, mode: "box" } } },
             { name: "max_transmissions", selector: { number: { min: 1, step: 1, mode: "box" } } },
           ],
         },
         { name: "show_frequency", default: true, selector: { boolean: {} } },
       ],
-      computeLabel: (s) => labels[s.name],
+      // Other fields get Home Assistant's own labels: Entity, Title, Hours to show, Show frequency.
+      computeLabel: (s, localize) => (s.name === "max_transmissions" ? localize?.("ui.panel.lovelace.editor.card.generic.maximum") : undefined),
       computeHelper: (s) => helpers[s.name],
     };
   }
@@ -123,7 +126,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     const prev = this._config;
     this._config = {
       entity,
-      title: title || "Radio transcriptions",
+      title: title || "",
       hours_to_show: set(hours) ? hours : 24,
       max_transmissions: set(max) ? max : undefined,
       show_frequency: freq ?? true,
@@ -145,12 +148,9 @@ class RadioTranscriptionsCard extends HTMLElement {
     this._hass = hass;
     if (!this._unsub) this._subscribe();
     if (!this._feed) this._render();
-    else if (hass.locale !== old.locale || hass.config?.time_zone !== old.config?.time_zone) {
+    else if (hass.locale !== old.locale || hass.localize !== old.localize || hass.config?.time_zone !== old.config?.time_zone) {
       this._localize();
-      for (const row of this._rows.values()) {
-        const time = row.querySelector("time");
-        time.textContent = this._time.format(new Date(time.dateTime));
-      }
+      for (const row of this._rows.values()) this._localizeRow(row);
       this._render();
     }
   }
@@ -222,12 +222,12 @@ class RadioTranscriptionsCard extends HTMLElement {
       <ha-card>
         <header>
           <div class="badge"><ha-icon icon="mdi:radio-handheld"></ha-icon></div>
-          <div><h2></h2><p class="count"></p></div>
+          <div><h2></h2><p class="count"><ha-icon icon="mdi:message-text-outline"></ha-icon><span class="n"></span><ha-icon icon="mdi:history"></ha-icon><span class="period"></span></p></div>
           <span class="freq"></span>
         </header>
         <ol></ol>
       </ha-card>`;
-    [this._title, this._count, this._freq, this._feed] = ["h2", "p.count", ".freq", "ol"].map((s) => root.querySelector(s));
+    [this._title, this._count, this._n, this._period, this._freq, this._feed] = ["h2", "p.count", ".n", ".period", ".freq", "ol"].map((s) => root.querySelector(s));
     this._rows = new Map();
     this._localize();
     this._audio = new Audio();
@@ -236,9 +236,12 @@ class RadioTranscriptionsCard extends HTMLElement {
     }
   }
 
-  // Applies the profile's language, time format, date format and time zone the way the frontend does.
+  // Applies the profile's language and its number, time, date and time zone settings the way the frontend does.
   _localize() {
-    const { language = "en", time_format, date_format, time_zone } = this._hass.locale || {};
+    const { language = "en", number_format, time_format, date_format, time_zone } = this._hass.locale || {};
+    const numbers = { comma_decimal: ["en-US", "en"], decimal_comma: ["de", "es", "it"], space_comma: ["fr", "sv", "cs"], quote_decimal: ["de-CH"], none: "en-US", system: undefined };
+    this._num = new Intl.NumberFormat(number_format in numbers ? numbers[number_format] : language, { useGrouping: number_format !== "none" });
+    this._hours = new Intl.NumberFormat(language, { style: "unit", unit: "hour", unitDisplay: "long" });
     const timeZone = time_zone === "local" ? Intl.DateTimeFormat().resolvedOptions().timeZone : this._hass.config?.time_zone;
     const h12 = time_format === "12" || (time_format !== "24"
       && new Date(2023, 0, 1, 22).toLocaleString(time_format === "system" ? undefined : language).includes("10"));
@@ -257,6 +260,11 @@ class RadioTranscriptionsCard extends HTMLElement {
     this._yesterday = yesterday[0].toUpperCase() + yesterday.slice(1);
   }
 
+  // Home Assistant's own translation for key, or the English fallback.
+  _t(key, fallback, values) {
+    return this._hass.localize?.(key, values) || fallback;
+  }
+
   _render() {
     if (!this._hass || !this._config) return;
     if (!this._feed) this._build();
@@ -265,12 +273,12 @@ class RadioTranscriptionsCard extends HTMLElement {
     for (const [k, t] of this._transmissions) if (!(Date.parse(t.e.timestamp) > cutoff)) this._transmissions.delete(k);
     const recent = [...this._transmissions.values()].sort((x, y) => Date.parse(y.e.timestamp) - Date.parse(x.e.timestamp));
     const shown = max_transmissions ? recent.slice(0, max_transmissions) : recent;
-    const period = hours_to_show === 1 ? "the last hour" : `the last ${hours_to_show} hours`;
     const n = recent.length;
     this._title.textContent = title;
-    if (!this._loaded) this._count.textContent = "";
-    else if (shown.length < n) this._count.textContent = `${shown.length} of ${n} transmissions in ${period}`;
-    else this._count.textContent = `${n} transmission${n === 1 ? "" : "s"} in ${period}`;
+    this._title.hidden = !title;
+    this._count.hidden = !this._loaded;
+    this._n.textContent = shown.length < n ? `${this._num.format(shown.length)} / ${this._num.format(n)}` : this._num.format(n);
+    this._period.textContent = this._hours.format(hours_to_show);
     const freq = recent[0]?.e.frequency;
     this._freq.textContent = `${freq} MHz`;
     this._freq.hidden = !show_frequency || !freq;
@@ -280,10 +288,15 @@ class RadioTranscriptionsCard extends HTMLElement {
     const yesterday = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
     const rows = new Map();
     const nodes = [];
-    if (!this._hass.states[entity]) nodes.push(this._note("empty", `${entity} not found. Choose the app's Radio Transcription sensor.`));
-    else if (this._loadError) nodes.push(this._note("empty", `Couldn't load history for ${entity}.`));
-    else if (!this._loaded) nodes.push(this._note("empty", "Loading transmissions…"));
-    else {
+    if (!this._hass.states[entity]) {
+      nodes.push(this._note("empty", this._t("ui.panel.lovelace.warning.entity_not_found", `Entity not available: ${entity}`, { entity })));
+    } else if (this._loadError) nodes.push(this._note("empty", this._t("ui.components.history_charts.error", "Unable to load history")));
+    else if (!this._loaded) {
+      const li = this._note("empty", "");
+      li.innerHTML = '<ha-icon class="spin" icon="mdi:loading" role="progressbar"></ha-icon>';
+      li.firstChild.setAttribute("aria-label", this._t("ui.common.loading", "Loading"));
+      nodes.push(li);
+    } else {
       let lastDay = today;
       for (const { e, isNew } of shown) {
         const ts = Date.parse(e.timestamp), d = this._date.format(ts);
@@ -294,7 +307,7 @@ class RadioTranscriptionsCard extends HTMLElement {
         rows.set(k, row);
         nodes.push(row);
       }
-      if (!recent.length) nodes.push(this._note("empty", `No transmissions in ${period}.`));
+      if (!recent.length) nodes.push(this._note("empty", this._t("ui.components.logbook.entries_not_found", "No activity found.")));
     }
     this._rows = rows;
     // A row past the maximum or out of the window takes its player controls with it.
@@ -319,25 +332,34 @@ class RadioTranscriptionsCard extends HTMLElement {
     li.className = isNew ? "row new" : "row";
     const time = document.createElement("time");
     time.dateTime = e.timestamp;
-    time.textContent = this._time.format(new Date(e.timestamp));
     const text = document.createElement("p");
     text.className = "text";
-    text.textContent = e.text || "(no text)";
+    text.textContent = e.text || "";
     li.append(time, text);
-    if (!String(e.audio_url).startsWith("media-source://")) return li;
-
-    const button = document.createElement("button");
-    button.setAttribute("aria-label", `Play the ${time.textContent} recording`);
-    button.innerHTML = '<ha-icon icon="mdi:play"></ha-icon>';
-    button.addEventListener("click", () => this._toggle(li, e.audio_url));
-    const player = document.createElement("div");
-    player.className = "player";
-    player.innerHTML = '<input type="range" min="0" step="any" value="0" aria-label="Seek"><span class="clock"></span>';
-    player.querySelector("input").addEventListener("input", (ev) => {
-      if (this._active === li) this._audio.currentTime = ev.target.value;
-    });
-    li.append(button, player);
+    if (String(e.audio_url).startsWith("media-source://")) {
+      const button = document.createElement("button");
+      button.innerHTML = '<ha-icon icon="mdi:play"></ha-icon>';
+      button.addEventListener("click", () => this._toggle(li, e.audio_url));
+      const player = document.createElement("div");
+      player.className = "player";
+      player.innerHTML = '<input type="range" min="0" step="any" value="0"><span class="clock"></span>';
+      player.querySelector("input").addEventListener("input", (ev) => {
+        if (this._active === li) this._audio.currentTime = ev.target.value;
+      });
+      li.append(button, player);
+    }
+    this._localizeRow(li);
     return li;
+  }
+
+  // Sets a row's time and player labels for the current locale.
+  _localizeRow(li) {
+    const time = li.querySelector("time"), button = li.querySelector("button");
+    time.textContent = this._time.format(new Date(time.dateTime));
+    if (!button) return;
+    const playing = li.classList.contains("playing");
+    button.setAttribute("aria-label", `${this._t(`ui.card.media_player.media_${playing ? "pause" : "play"}`, playing ? "Pause" : "Play")} ${time.textContent}`);
+    li.querySelector("input").setAttribute("aria-label", this._t("ui.card.media_player.track_position", "Track position"));
   }
 
   async _toggle(li, id) {
@@ -351,7 +373,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     this._active?.classList.remove("active", "playing");
     this._active = li;
     li.classList.add("active");
-    li.querySelector(".clock").textContent = "Loading";
+    li.querySelector(".clock").textContent = this._t("ui.common.loading", "Loading");
     try {
       // Signed when played: links expire, and a Home Assistant restart voids them.
       const { url } = await this._hass.callWS({ type: "media_source/resolve_media", media_content_id: id });
@@ -359,7 +381,9 @@ class RadioTranscriptionsCard extends HTMLElement {
       audio.src = url;
       await audio.play();
     } catch {
-      if (this._active === li) li.querySelector(".clock").textContent = "Couldn't load this recording";
+      if (this._active !== li) return;
+      li.querySelector(".clock").textContent = "";
+      li.querySelector("button ha-icon").setAttribute("icon", "mdi:alert-circle-outline");
     }
   }
 
@@ -369,15 +393,13 @@ class RadioTranscriptionsCard extends HTMLElement {
     const audio = this._audio;
     const playing = !audio.paused && !audio.ended;
     li.classList.toggle("playing", playing);
-    li.querySelector("button ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
-    li.querySelector("button").setAttribute("aria-label", `${playing ? "Pause" : "Play"} the ${li.querySelector("time").textContent} recording`);
+    li.querySelector("button ha-icon").setAttribute("icon", audio.error ? "mdi:alert-circle-outline" : playing ? "mdi:pause" : "mdi:play");
+    this._localizeRow(li);
     const seek = li.querySelector("input");
     seek.max = Number.isFinite(audio.duration) ? audio.duration : 0;
     seek.value = audio.currentTime;
     seek.parentElement.style.setProperty("--played", `${(100 * audio.currentTime) / (audio.duration || 1)}%`);
-    li.querySelector(".clock").textContent = audio.error
-      ? "Couldn't load this recording"
-      : `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
+    li.querySelector(".clock").textContent = audio.error ? "" : `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
   }
 }
 

@@ -3,8 +3,9 @@
 A Home Assistant dashboard card for
 [RTL-FM Transcriber](https://github.com/sneak-it/ha-rtl-fm-transcriber): recent
 radio transcriptions, newest first, with each recording playable in place. Recordings play through links Home Assistant signs when you press play,
-so they stay behind its login. Times and dates follow the language, time format,
-date format and time zone in each person's Home Assistant profile.
+so they stay behind its login. Times, dates and numbers follow the language and
+formats in each person's Home Assistant profile, and the card's messages use Home
+Assistant's own translations.
 
 ![The card in light and dark themes, with one recording playing](https://raw.githubusercontent.com/sneak-it/ha-radio-transcription-card/main/images/preview.png)
 
@@ -33,7 +34,7 @@ app's `audio_retention_days` still show their text, but can't be played.
 | Option | Default | Meaning |
 |---|---|---|
 | `entity` | required | The app's Radio Transcription sensor. |
-| `title` | `Radio transcriptions` | Card title. |
+| `title` | none | Card title. |
 | `hours_to_show` | `24` | How many hours back to show. |
 | `max_transmissions` | no maximum | The most transmissions to list. |
 | `show_frequency` | `true` | Show the frequency badge. |
