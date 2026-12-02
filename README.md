@@ -3,7 +3,8 @@
 A Home Assistant dashboard card for
 [RTL-FM Transcriber](https://github.com/sneak-it/ha-rtl-fm-transcriber): recent
 radio transcriptions, newest first, with each recording playable in place. Recordings play through links Home Assistant signs when you press play,
-so they stay behind its login.
+so they stay behind its login. Times and dates follow the language, time format,
+date format and time zone in each person's Home Assistant profile.
 
 ![The card in light and dark themes, with one recording playing](https://raw.githubusercontent.com/sneak-it/ha-radio-transcription-card/main/images/preview.png)
 

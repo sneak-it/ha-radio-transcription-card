@@ -129,6 +129,28 @@ const nearHoursAgo = (iso, h) => Math.abs(Date.parse(iso) - (now - h * 60 * m)) 
   ok("a divider for each earlier day", items.map((li) => li.classList.contains("day") ? "D" : li.querySelector("p")?.textContent).join("|") === "today|D|yesterday|D|two days ago"
     && dividers[0] === "Yesterday" && dividers[1] && dividers[1] !== "Yesterday");
   days.remove();
+  const prefs = (locale, time_zone = "UTC") => hass({ config: { time_zone },
+    locale: { language: "en", time_format: "language", date_format: "language", time_zone: "server", ...locale } });
+  const timeOf = (c) => c.shadowRoot.querySelector("li.row time").textContent.replace(/\s/g, " ");
+  const at3pm = at(day(1), "15:04:05", "x"), local = new Date(at3pm.a.timestamp);
+  const clock = make({ entity: ENTITY, hours_to_show: 96 }, prefs({ time_format: "12" }, "Asia/Tokyo"));
+  push([at3pm]);
+  ok("times follow the 12-hour setting and the server time zone", timeOf(clock) === "12:04:05 AM");
+  clock.hass = prefs({ time_format: "24", time_zone: "local" }, "Asia/Tokyo");
+  ok("times follow changed 24-hour and local time zone settings",
+    timeOf(clock) === [local.getHours(), local.getMinutes(), local.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":"));
+  clock.remove();
+  const [y, mo, dd] = day(2).split("-").map(Number), weekday = new Date(`${day(2)}T12:00:00Z`).getUTCDay();
+  const dmy = make({ entity: ENTITY, hours_to_show: 96 }, prefs({ date_format: "DMY" }));
+  push([at(day(2), "12:00:00", "old")]);
+  ok("older dividers follow the date format setting", dmy.shadowRoot.querySelector("li.day").textContent
+    === `${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][weekday]}, ${dd}/${mo}/${y}`);
+  dmy.remove();
+  const de = make({ entity: ENTITY, hours_to_show: 96 }, prefs({ language: "de" }));
+  push([at(day(1), "12:00:00", "a"), at(day(2), "12:00:00", "b")]);
+  const deDays = [...de.shadowRoot.querySelectorAll("li.day")].map((li) => li.textContent);
+  ok("dividers follow the language", deDays[0] === "Gestern" && deDays[1] === `${["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"][weekday]}, ${dd}.${mo}.${y}`);
+  de.remove();
   const entry = (window.customCards || []).find((c) => c.type === "radio-transcriptions-card");
   ok("listed in the card picker", entry?.preview === true && entry.documentationURL === "https://github.com/sneak-it/ha-radio-transcription-card" && !!entry.name);
   const Card = customElements.get("radio-transcriptions-card"), form = Card.getConfigForm?.() || { schema: [] };

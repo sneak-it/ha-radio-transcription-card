@@ -141,9 +141,18 @@ class RadioTranscriptionsCard extends HTMLElement {
   }
 
   set hass(hass) {
+    const old = this._hass;
     this._hass = hass;
     if (!this._unsub) this._subscribe();
     if (!this._feed) this._render();
+    else if (hass.locale !== old.locale || hass.config?.time_zone !== old.config?.time_zone) {
+      this._localize();
+      for (const row of this._rows.values()) {
+        const time = row.querySelector("time");
+        time.textContent = this._time.format(new Date(time.dateTime));
+      }
+      this._render();
+    }
   }
 
   connectedCallback() {
@@ -220,14 +229,32 @@ class RadioTranscriptionsCard extends HTMLElement {
       </ha-card>`;
     [this._title, this._count, this._freq, this._feed] = ["h2", "p.count", ".freq", "ol"].map((s) => root.querySelector(s));
     this._rows = new Map();
-    const tz = this._hass.config?.time_zone;
-    this._time = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-    this._date = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
-    this._day = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long" });
+    this._localize();
     this._audio = new Audio();
     for (const ev of ["play", "pause", "ended", "timeupdate", "durationchange", "error"]) {
       this._audio.addEventListener(ev, () => this._sync());
     }
+  }
+
+  // Applies the profile's language, time format, date format and time zone the way the frontend does.
+  _localize() {
+    const { language = "en", time_format, date_format, time_zone } = this._hass.locale || {};
+    const timeZone = time_zone === "local" ? Intl.DateTimeFormat().resolvedOptions().timeZone : this._hass.config?.time_zone;
+    const h12 = time_format === "12" || (time_format !== "24"
+      && new Date(2023, 0, 1, 22).toLocaleString(time_format === "system" ? undefined : language).includes("10"));
+    this._time = new Intl.DateTimeFormat(language, { timeZone, hour: h12 ? "numeric" : "2-digit", minute: "2-digit", second: "2-digit", hourCycle: h12 ? "h12" : "h23" });
+    this._date = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const dateLocale = date_format === "system" ? undefined : language;
+    const day = new Intl.DateTimeFormat(dateLocale, { timeZone, weekday: "long", year: "numeric", month: "numeric", day: "numeric" });
+    const order = { DMY: ["day", "month", "year"], MDY: ["month", "day", "year"], YMD: ["year", "month", "day"] }[date_format];
+    // Keeps the language's separators and puts day, month and year in the chosen order.
+    this._day = (ts) => {
+      const parts = day.formatToParts(ts), values = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+      let i = 0;
+      return parts.map((p) => (order && ["day", "month", "year"].includes(p.type) ? values[order[i++]] : p.value)).join("");
+    };
+    const yesterday = new Intl.RelativeTimeFormat(dateLocale, { numeric: "auto" }).format(-1, "day");
+    this._yesterday = yesterday[0].toUpperCase() + yesterday.slice(1);
   }
 
   _render() {
@@ -260,7 +287,7 @@ class RadioTranscriptionsCard extends HTMLElement {
       let lastDay = today;
       for (const { e, isNew } of shown) {
         const ts = Date.parse(e.timestamp), d = this._date.format(ts);
-        if (d !== lastDay) nodes.push(this._note("day", d === yesterday ? "Yesterday" : this._day.format(ts)));
+        if (d !== lastDay) nodes.push(this._note("day", d === yesterday ? this._yesterday : this._day(ts)));
         lastDay = d;
         const k = key(e);
         const row = this._rows.get(k) || this._row(e, isNew);
