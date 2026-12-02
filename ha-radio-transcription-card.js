@@ -1,8 +1,6 @@
-// Radio transcriptions card: the last 24 hours of sensor.radio_transcription_history,
+// Radio transcriptions card: recent transmissions from the add-on sensor's history,
 // newest first. Recordings play through links Home Assistant signs on demand, so
 // they stay behind its login.
-const DEFAULT_ENTITY = "sensor.radio_transcription_history";
-const WINDOW_MS = 24 * 3600 * 1000;
 
 const STYLE = `
   ha-card { height: 100%; overflow: hidden; container-type: inline-size; }
@@ -70,10 +68,17 @@ const STYLE = `
 `;
 
 const clock = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "-:--");
+const key = (e) => `${e.timestamp}\n${e.audio_url}\n${e.text}`;
 
 class RadioTranscriptionsCard extends HTMLElement {
+  _transmissions = new Map();
+  _onReady = () => this._subscribe();
+
   setConfig(config) {
-    this._entity = config.entity || DEFAULT_ENTITY;
+    if (typeof config.entity !== "string" || !config.entity) {
+      throw new Error("Set entity to the add-on's Radio Transcription sensor.");
+    }
+    this._config = { entity: config.entity, hours_to_show: 24 };
   }
 
   getCardSize() {
@@ -82,22 +87,63 @@ class RadioTranscriptionsCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    const state = hass.states[this._entity];
-    if (state !== this._state || !this._feed) {
-      this._state = state;
-      this._render();
-    }
+    if (!this._unsub) this._subscribe();
+    if (!this._feed) this._render();
   }
 
   connectedCallback() {
     clearInterval(this._timer);
     // Ages entries out of the window when nothing new arrives.
     this._timer = setInterval(() => this._render(), 60000);
+    this._subscribe();
   }
 
   disconnectedCallback() {
     clearInterval(this._timer);
     this._audio?.pause();
+    this._unsubscribe();
+  }
+
+  _subscribe() {
+    if (!this._hass || !this._config || !this.isConnected) return;
+    this._unsubscribe();
+    this._conn = this._hass.connection;
+    this._conn.addEventListener("ready", this._onReady);
+    this._loadError = false;
+    const { entity, hours_to_show } = this._config;
+    const unsub = this._conn.subscribeMessage((msg) => this._onHistory(msg), {
+      type: "history/stream",
+      entity_ids: [entity],
+      start_time: new Date(Date.now() - hours_to_show * 3600000).toISOString(),
+      include_start_time_state: false,
+      // Otherwise a transmission repeating the previous text, an attribute-only change, is dropped.
+      significant_changes_only: false,
+      minimal_response: false,
+      no_attributes: false,
+    }, { resubscribe: false }); // A reconnect fires "ready", which subscribes from a fresh start_time.
+    this._unsub = unsub;
+    unsub.catch(() => {
+      if (this._unsub !== unsub) return;
+      this._loadError = true;
+      this._render();
+    });
+  }
+
+  _unsubscribe() {
+    this._unsub?.then((stop) => stop()).catch(() => {});
+    this._unsub = undefined;
+    this._conn?.removeEventListener("ready", this._onReady);
+  }
+
+  _onHistory(msg) {
+    // History batches carry start_time; live changes don't, and only those are highlighted.
+    const isNew = !("start_time" in msg);
+    for (const { a } of msg.states?.[this._config.entity] || []) {
+      if (!Number.isFinite(Date.parse(a?.timestamp))) continue;
+      const k = key(a);
+      if (!this._transmissions.has(k)) this._transmissions.set(k, { e: a, isNew });
+    }
+    this._render();
   }
 
   _build() {
@@ -123,30 +169,34 @@ class RadioTranscriptionsCard extends HTMLElement {
   }
 
   _render() {
-    if (!this._hass) return;
-    const first = !this._feed;
-    if (first) this._build();
-    const attrs = this._state?.attributes;
-    const cutoff = Date.now() - WINDOW_MS;
-    const recent = (attrs?.history || []).filter((e) => Date.parse(e.timestamp) > cutoff).reverse();
+    if (!this._hass || !this._config) return;
+    if (!this._feed) this._build();
+    const { entity, hours_to_show } = this._config;
+    const cutoff = Date.now() - hours_to_show * 3600000;
+    for (const [k, t] of this._transmissions) if (!(Date.parse(t.e.timestamp) > cutoff)) this._transmissions.delete(k);
+    const recent = [...this._transmissions.values()].sort((x, y) => Date.parse(y.e.timestamp) - Date.parse(x.e.timestamp));
     this._count.textContent = `${recent.length} transmission${recent.length === 1 ? "" : "s"} in the last 24 hours`;
-    this._freq.textContent = `${attrs?.last_frequency} MHz`;
-    this._freq.hidden = !attrs?.last_frequency;
+    const freq = recent[0]?.e.frequency;
+    this._freq.textContent = `${freq} MHz`;
+    this._freq.hidden = !freq;
 
     const today = this._date.format(Date.now());
     const rows = new Map();
     const nodes = [];
-    for (const e of recent) {
-      if (!nodes.some((n) => n.classList.contains("day")) && this._date.format(Date.parse(e.timestamp)) !== today) {
-        nodes.push(this._note("day", "Yesterday"));
+    if (!this._hass.states[entity]) nodes.push(this._note("empty", `${entity} not found. Choose the add-on's Radio Transcription sensor.`));
+    else if (this._loadError) nodes.push(this._note("empty", `Couldn't load history for ${entity}.`));
+    else {
+      for (const { e, isNew } of recent) {
+        if (!nodes.some((n) => n.classList.contains("day")) && this._date.format(Date.parse(e.timestamp)) !== today) {
+          nodes.push(this._note("day", "Yesterday"));
+        }
+        const k = key(e);
+        const row = this._rows.get(k) || this._row(e, isNew);
+        rows.set(k, row);
+        nodes.push(row);
       }
-      const key = `${e.timestamp}\n${e.audio_url}\n${e.text}`;
-      const row = this._rows.get(key) || this._row(e, !first);
-      rows.set(key, row);
-      nodes.push(row);
+      if (!recent.length) nodes.push(this._note("empty", "No transmissions in the last 24 hours."));
     }
-    if (!attrs) nodes.push(this._note("empty", `${this._entity} not found. Add the template sensor from home-assistant/configuration.yaml.`));
-    else if (!recent.length) nodes.push(this._note("empty", "No transmissions in the last 24 hours."));
     this._rows = rows;
     // One call, so a playing row is moved rather than removed and keeps playing.
     this._feed.replaceChildren(...nodes);

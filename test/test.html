@@ -4,41 +4,81 @@
 <script src="../ha-radio-transcription-card.js"></script></head><body><pre id="out"></pre>
 <script>
 const out = [], ok = (name, cond) => out.push(`${cond ? "PASS" : "FAIL"} ${name}`);
+const ENTITY = "sensor.rtl_fm_scanner_155_1075mhz_radio_transcription";
 const now = Date.now(), m = 60000;
-const e = (minsAgo, text, audio = true) => ({ text, timestamp: new Date(now - minsAgo * m).toISOString(),
-  ...(audio ? { audio_url: "media-source://media_source/local/radio-audio/" + minsAgo + ".wav" } : {}) });
-let history = [e(2000, "too old"), e(30, "older", false), e(5, ""), e(1, "<b>not bold</b>")];
-const calls = [];
-const hass = () => ({ config: { time_zone: "America/New_York" },
-  states: { "sensor.radio_transcription_history": { attributes: { history, last_frequency: "155.1075" } } },
-  callWS: async (msg) => { calls.push(msg); return { url: "clip.wav" }; } });
+// One recorder row, as history/stream sends it.
+const row = (minsAgo, text, audio = true) => ({ s: text.slice(0, 255), lu: (now - minsAgo * m) / 1000, a: {
+  text, frequency: "155.1075", timestamp: new Date(now - minsAgo * m).toISOString(),
+  ...(audio ? { audio_url: `media-source://media_source/local/radio-audio/${minsAgo}.wav` } : {}) } });
+const subs = [], ready = new Set(), calls = [];
+const connection = {
+  subscribeMessage: (cb, msg, opts) => { const sub = { cb, msg, opts, live: true }; subs.push(sub); return Promise.resolve(async () => { sub.live = false; }); },
+  addEventListener: (ev, fn) => ev === "ready" && ready.add(fn),
+  removeEventListener: (ev, fn) => ev === "ready" && ready.delete(fn),
+};
+const hass = (extra = {}) => ({ config: { time_zone: "America/New_York" }, states: { [ENTITY]: { state: "", attributes: {} } },
+  connection, callWS: async (msg) => { calls.push(msg); return { url: "clip.wav" }; }, ...extra });
+// History batches carry start_time; live updates carry only states.
+const push = (rows, { live = false, sub = subs.at(-1), id = ENTITY } = {}) =>
+  sub.cb(live ? { states: { [id]: rows } } : { states: { [id]: rows }, start_time: now / 1000 - 86400, end_time: now / 1000 });
+const make = (config, h = hass()) => { const c = document.createElement("radio-transcriptions-card"); c.setConfig(config); document.body.append(c); c.hass = h; return c; };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const throws = (config, message) => { try { document.createElement("radio-transcriptions-card").setConfig(config); return false; } catch (err) { return err.message === message; } };
+const nearHoursAgo = (iso, h) => Math.abs(Date.parse(iso) - (now - h * 60 * m)) < 5000;
 (async () => {
-  const card = document.createElement("radio-transcriptions-card");
-  card.setConfig({}); document.body.append(card); card.hass = hass();
-  const root = card.shadowRoot, rows = () => [...root.querySelectorAll("li.row")];
+  const card = make({ entity: ENTITY });
+  const root = card.shadowRoot, rows = () => [...root.querySelectorAll("li.row")], texts = () => rows().map((r) => r.querySelector("p").textContent);
+  const first = subs.at(-1);
+  ok("subscribes to the entity's history", first.msg.type === "history/stream" && first.msg.entity_ids.join() === ENTITY
+    && first.msg.include_start_time_state === false && first.msg.significant_changes_only === false
+    && first.msg.minimal_response === false && first.msg.no_attributes === false && first.opts?.resubscribe === false
+    && nearHoursAgo(first.msg.start_time, 24));
+  push([row(2000, "too old"), row(30, "older", false), row(5, ""), row(1, "<b>not bold</b>")]);
   ok("drops entries older than 24 h", rows().length === 3);
-  ok("newest first", rows()[0].querySelector("p").textContent === "<b>not bold</b>");
+  ok("newest first", texts()[0] === "<b>not bold</b>");
   ok("transcript text is not parsed as HTML", !root.querySelector("p b"));
-  ok("empty text shows (no text)", rows()[1].querySelector("p").textContent === "(no text)");
+  ok("empty text shows (no text)", texts()[1] === "(no text)");
   ok("no play button without a recording", !rows()[2].querySelector("button"));
   ok("count and frequency", root.querySelector(".count").textContent === "3 transmissions in the last 24 hours" && root.querySelector(".freq").textContent === "155.1075 MHz");
-  ok("first render is not highlighted as new", !root.querySelector("li.new"));
+  ok("history is not highlighted as new", !root.querySelector("li.new"));
   rows()[0].querySelector("button").click();
   await new Promise((r) => setTimeout(r, 300));
   ok("play signs the media-source link", calls.length === 1 && calls[0].type === "media_source/resolve_media" && calls[0].media_content_id.endsWith("/1.wav"));
   ok("signed URL is what plays", card._audio.src.endsWith("/clip.wav") && rows()[0].classList.contains("active"));
   const playing = rows()[0];
-  history = [...history, e(0, "brand new")];
-  card.hass = hass();
-  ok("new transmission is highlighted", rows()[0].classList.contains("new") && rows()[0].textContent.includes("brand new"));
+  push([row(0, "brand new")], { live: true });
+  ok("new transmission is highlighted", rows()[0].classList.contains("new") && texts()[0] === "brand new");
   ok("active row survives a re-render", rows()[1] === playing && playing.classList.contains("active"));
-  const missing = document.createElement("radio-transcriptions-card");
-  missing.setConfig({ entity: "sensor.nope" }); document.body.append(missing); missing.hass = hass();
-  ok("missing sensor explains itself", missing.shadowRoot.querySelector("li.empty").textContent.startsWith("sensor.nope not found"));
-  history = [];
-  const empty = document.createElement("radio-transcriptions-card");
-  empty.setConfig({}); document.body.append(empty); empty.hass = hass();
+  push([row(0, "brand new")], { live: true });
+  ok("a rewritten transmission shows once", texts().filter((t) => t === "brand new").length === 1);
+  push([{ s: "unavailable", lu: now / 1000, a: { friendly_name: "Radio Transcription" } },
+    { s: "x", lu: now / 1000, a: { text: "bad time", timestamp: "garbage" } }], { live: true });
+  ok("rows without a valid timestamp are skipped", rows().length === 4);
+  push([row(3, "in between")], { live: true });
+  ok("newest first across messages", texts().slice(0, 3).join("|") === "brand new|<b>not bold</b>|in between");
+  push([row(2, "other sensor")], { live: true, id: "sensor.other" });
+  ok("other entities' rows are ignored", !texts().includes("other sensor"));
+  const before = subs.length;
+  [...ready].forEach((fn) => fn(connection));
+  ok("reconnect subscribes again", subs.length === before + 1 && subs.at(-1).msg.entity_ids.join() === ENTITY);
+  const handlers = [...ready], last = subs.at(-1);
+  card.remove();
+  await tick();
+  ok("disconnect unsubscribes", !last.live && ready.size === 0);
+  handlers.forEach((fn) => fn(connection));
+  ok("ready after removal does nothing", subs.length === before + 1);
+  const missing = make({ entity: "sensor.nope" });
+  ok("missing sensor explains itself", missing.shadowRoot.querySelector("li.empty").textContent === "sensor.nope not found. Choose the add-on's Radio Transcription sensor.");
+  missing.remove();
+  const failing = make({ entity: ENTITY }, hass({ connection: { ...connection, subscribeMessage: () => Promise.reject(new Error("Unknown command.")) } }));
+  await tick();
+  ok("failed subscription explains itself", failing.shadowRoot.querySelector("li.empty")?.textContent === `Couldn't load history for ${ENTITY}.`);
+  failing.remove();
+  ok("entity is required", throws({}, "Set entity to the add-on's Radio Transcription sensor."));
+  const empty = make({ entity: ENTITY });
+  push([]);
   ok("empty state", empty.shadowRoot.querySelector("li.empty").textContent === "No transmissions in the last 24 hours.");
+})().catch((err) => out.push(`FAIL threw ${err.message}`)).finally(() => {
   document.getElementById("out").textContent = out.join("\n");
-})();
+});
 </script></body></html>
