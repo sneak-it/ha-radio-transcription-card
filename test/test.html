@@ -1,0 +1,44 @@
+<!-- Behaviour checks for the card; open in a browser, or see .github/workflows/ci.yml. -->
+<!doctype html><html><head><meta charset="utf-8">
+<script>customElements.define("ha-card", class extends HTMLElement {}); customElements.define("ha-icon", class extends HTMLElement {});</script>
+<script src="../ha-radio-transcription-card.js"></script></head><body><pre id="out"></pre>
+<script>
+const out = [], ok = (name, cond) => out.push(`${cond ? "PASS" : "FAIL"} ${name}`);
+const now = Date.now(), m = 60000;
+const e = (minsAgo, text, audio = true) => ({ text, timestamp: new Date(now - minsAgo * m).toISOString(),
+  ...(audio ? { audio_url: "media-source://media_source/local/radio-audio/" + minsAgo + ".wav" } : {}) });
+let history = [e(2000, "too old"), e(30, "older", false), e(5, ""), e(1, "<b>not bold</b>")];
+const calls = [];
+const hass = () => ({ config: { time_zone: "America/New_York" },
+  states: { "sensor.radio_transcription_history": { attributes: { history, last_frequency: "155.1075" } } },
+  callWS: async (msg) => { calls.push(msg); return { url: "clip.wav" }; } });
+(async () => {
+  const card = document.createElement("radio-transcriptions-card");
+  card.setConfig({}); document.body.append(card); card.hass = hass();
+  const root = card.shadowRoot, rows = () => [...root.querySelectorAll("li.row")];
+  ok("drops entries older than 24 h", rows().length === 3);
+  ok("newest first", rows()[0].querySelector("p").textContent === "<b>not bold</b>");
+  ok("transcript text is not parsed as HTML", !root.querySelector("p b"));
+  ok("empty text shows (no text)", rows()[1].querySelector("p").textContent === "(no text)");
+  ok("no play button without a recording", !rows()[2].querySelector("button"));
+  ok("count and frequency", root.querySelector(".count").textContent === "3 transmissions in the last 24 hours" && root.querySelector(".freq").textContent === "155.1075 MHz");
+  ok("first render is not highlighted as new", !root.querySelector("li.new"));
+  rows()[0].querySelector("button").click();
+  await new Promise((r) => setTimeout(r, 300));
+  ok("play signs the media-source link", calls.length === 1 && calls[0].type === "media_source/resolve_media" && calls[0].media_content_id.endsWith("/1.wav"));
+  ok("signed URL is what plays", card._audio.src.endsWith("/clip.wav") && rows()[0].classList.contains("active"));
+  const playing = rows()[0];
+  history = [...history, e(0, "brand new")];
+  card.hass = hass();
+  ok("new transmission is highlighted", rows()[0].classList.contains("new") && rows()[0].textContent.includes("brand new"));
+  ok("active row survives a re-render", rows()[1] === playing && playing.classList.contains("active"));
+  const missing = document.createElement("radio-transcriptions-card");
+  missing.setConfig({ entity: "sensor.nope" }); document.body.append(missing); missing.hass = hass();
+  ok("missing sensor explains itself", missing.shadowRoot.querySelector("li.empty").textContent.startsWith("sensor.nope not found"));
+  history = [];
+  const empty = document.createElement("radio-transcriptions-card");
+  empty.setConfig({}); document.body.append(empty); empty.hass = hass();
+  ok("empty state", empty.shadowRoot.querySelector("li.empty").textContent === "No transmissions in the last 24 hours.");
+  document.getElementById("out").textContent = out.join("\n");
+})();
+</script></body></html>

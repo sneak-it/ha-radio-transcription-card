@@ -1,0 +1,231 @@
+// Radio transcriptions card: the last 24 hours of sensor.radio_transcription_history,
+// newest first. Recordings play through links Home Assistant signs on demand, so
+// they stay behind its login.
+const DEFAULT_ENTITY = "sensor.radio_transcription_history";
+const WINDOW_MS = 24 * 3600 * 1000;
+
+const STYLE = `
+  ha-card { height: 100%; overflow: hidden; container-type: inline-size; }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 16px 12px; }
+  .badge {
+    display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%;
+    color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+  }
+  h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.3; }
+  .count { margin: 0; font-size: 13px; color: var(--secondary-text-color); }
+  .freq {
+    margin-left: auto; padding: 3px 10px; border: 1px solid var(--divider-color); border-radius: 999px;
+    font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .freq[hidden] { display: none; }
+  ol {
+    list-style: none; margin: 0; padding: 0 8px 8px; max-height: 420px; overflow-y: auto;
+    scrollbar-width: thin; border-top: 1px solid var(--divider-color);
+  }
+  li.row {
+    display: grid; grid-template-columns: 4.6em 1fr 32px; column-gap: 12px; align-items: start;
+    padding: 10px 8px;
+  }
+  li.row + li.row { box-shadow: 0 -1px 0 var(--divider-color); }
+  li.row button { grid-column: 3; grid-row: 1; }
+  @container (max-width: 420px) {
+    li.row { grid-template-columns: 1fr 32px; }
+    li.row time { grid-row: 1; }
+    li.row p.text { grid-column: 1; grid-row: 2; }
+    li.row button { grid-column: 2; grid-row: 1 / 3; }
+    li.row .player { grid-column: 1 / 3; }
+  }
+  li.row.active {
+    border-radius: 10px; box-shadow: none; background: color-mix(in srgb, var(--primary-color) 9%, transparent);
+  }
+  li.row.active + li.row { box-shadow: none; }
+  li.row.new { animation: arrive 2.4s ease-out; }
+  @keyframes arrive { from { background: color-mix(in srgb, var(--primary-color) 22%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { li.row.new { animation: none; } }
+  time {
+    padding-top: 2px; font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums;
+  }
+  li.active time { color: var(--primary-color); }
+  p.text { margin: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+  li.day, li.empty { padding: 12px 8px 4px; font-size: 13px; color: var(--secondary-text-color); }
+  li.empty { padding: 24px 8px 16px; text-align: center; }
+  button {
+    display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: none;
+    border-radius: 50%; cursor: pointer; color: var(--primary-color); --mdc-icon-size: 20px;
+    background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+  }
+  button:hover { background: color-mix(in srgb, var(--primary-color) 24%, transparent); }
+  button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  li.playing button { color: var(--text-primary-color, #fff); background: var(--primary-color); }
+  .player { display: none; grid-column: 2 / 4; align-items: center; gap: 10px; margin-top: 6px; }
+  li.active .player { display: flex; }
+  .player input { flex: 1; min-width: 0; height: 16px; margin: 0; background: none; -webkit-appearance: none; appearance: none; }
+  .player input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--track); }
+  .player input::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track); }
+  .player input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border: none; border-radius: 50%; background: var(--primary-color); }
+  .player input::-moz-range-thumb { width: 12px; height: 12px; border: none; border-radius: 50%; background: var(--primary-color); }
+  .player input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 4px; }
+  .player { --track: linear-gradient(var(--primary-color), var(--primary-color)) 0 / var(--played, 0%) 100% no-repeat, var(--divider-color); }
+  .clock { font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+`;
+
+const clock = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "-:--");
+
+class RadioTranscriptionsCard extends HTMLElement {
+  setConfig(config) {
+    this._entity = config.entity || DEFAULT_ENTITY;
+  }
+
+  getCardSize() {
+    return 6;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    const state = hass.states[this._entity];
+    if (state !== this._state || !this._feed) {
+      this._state = state;
+      this._render();
+    }
+  }
+
+  connectedCallback() {
+    clearInterval(this._timer);
+    // Ages entries out of the window when nothing new arrives.
+    this._timer = setInterval(() => this._render(), 60000);
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+    this._audio?.pause();
+  }
+
+  _build() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${STYLE}</style>
+      <ha-card>
+        <header>
+          <div class="badge"><ha-icon icon="mdi:radio-handheld"></ha-icon></div>
+          <div><h2>Radio transcriptions</h2><p class="count"></p></div>
+          <span class="freq"></span>
+        </header>
+        <ol></ol>
+      </ha-card>`;
+    [this._count, this._freq, this._feed] = ["p.count", ".freq", "ol"].map((s) => root.querySelector(s));
+    this._rows = new Map();
+    const tz = this._hass.config?.time_zone;
+    this._time = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    this._date = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    this._audio = new Audio();
+    for (const ev of ["play", "pause", "ended", "timeupdate", "durationchange", "error"]) {
+      this._audio.addEventListener(ev, () => this._sync());
+    }
+  }
+
+  _render() {
+    if (!this._hass) return;
+    const first = !this._feed;
+    if (first) this._build();
+    const attrs = this._state?.attributes;
+    const cutoff = Date.now() - WINDOW_MS;
+    const recent = (attrs?.history || []).filter((e) => Date.parse(e.timestamp) > cutoff).reverse();
+    this._count.textContent = `${recent.length} transmission${recent.length === 1 ? "" : "s"} in the last 24 hours`;
+    this._freq.textContent = `${attrs?.last_frequency} MHz`;
+    this._freq.hidden = !attrs?.last_frequency;
+
+    const today = this._date.format(Date.now());
+    const rows = new Map();
+    const nodes = [];
+    for (const e of recent) {
+      if (!nodes.some((n) => n.classList.contains("day")) && this._date.format(Date.parse(e.timestamp)) !== today) {
+        nodes.push(this._note("day", "Yesterday"));
+      }
+      const key = `${e.timestamp}\n${e.audio_url}\n${e.text}`;
+      const row = this._rows.get(key) || this._row(e, !first);
+      rows.set(key, row);
+      nodes.push(row);
+    }
+    if (!attrs) nodes.push(this._note("empty", `${this._entity} not found. Add the template sensor from home-assistant/configuration.yaml.`));
+    else if (!recent.length) nodes.push(this._note("empty", "No transmissions in the last 24 hours."));
+    this._rows = rows;
+    // One call, so a playing row is moved rather than removed and keeps playing.
+    this._feed.replaceChildren(...nodes);
+  }
+
+  _note(cls, text) {
+    const li = document.createElement("li");
+    li.className = cls;
+    li.textContent = text;
+    return li;
+  }
+
+  _row(e, isNew) {
+    const li = document.createElement("li");
+    li.className = isNew ? "row new" : "row";
+    const time = document.createElement("time");
+    time.dateTime = e.timestamp;
+    time.textContent = this._time.format(new Date(e.timestamp));
+    const text = document.createElement("p");
+    text.className = "text";
+    text.textContent = e.text || "(no text)";
+    li.append(time, text);
+    if (!String(e.audio_url).startsWith("media-source://")) return li;
+
+    const button = document.createElement("button");
+    button.setAttribute("aria-label", `Play the ${time.textContent} recording`);
+    button.innerHTML = '<ha-icon icon="mdi:play"></ha-icon>';
+    button.addEventListener("click", () => this._toggle(li, e.audio_url));
+    const player = document.createElement("div");
+    player.className = "player";
+    player.innerHTML = '<input type="range" min="0" step="any" value="0" aria-label="Seek"><span class="clock"></span>';
+    player.querySelector("input").addEventListener("input", (ev) => {
+      if (this._active === li) this._audio.currentTime = ev.target.value;
+    });
+    li.append(button, player);
+    return li;
+  }
+
+  async _toggle(li, id) {
+    const audio = this._audio;
+    if (this._active === li && audio.src && !audio.error) {
+      if (audio.paused) audio.play().catch(() => {});
+      else audio.pause();
+      return;
+    }
+    audio.pause();
+    this._active?.classList.remove("active", "playing");
+    this._active = li;
+    li.classList.add("active");
+    li.querySelector(".clock").textContent = "Loading";
+    try {
+      // Signed when played: links expire, and a Home Assistant restart voids them.
+      const { url } = await this._hass.callWS({ type: "media_source/resolve_media", media_content_id: id });
+      if (this._active !== li) return;
+      audio.src = url;
+      await audio.play();
+    } catch {
+      if (this._active === li) li.querySelector(".clock").textContent = "Couldn't load this recording";
+    }
+  }
+
+  _sync() {
+    const li = this._active;
+    if (!li) return;
+    const audio = this._audio;
+    const playing = !audio.paused && !audio.ended;
+    li.classList.toggle("playing", playing);
+    li.querySelector("button ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
+    li.querySelector("button").setAttribute("aria-label", `${playing ? "Pause" : "Play"} the ${li.querySelector("time").textContent} recording`);
+    const seek = li.querySelector("input");
+    seek.max = Number.isFinite(audio.duration) ? audio.duration : 0;
+    seek.value = audio.currentTime;
+    seek.parentElement.style.setProperty("--played", `${(100 * audio.currentTime) / (audio.duration || 1)}%`);
+    li.querySelector(".clock").textContent = audio.error
+      ? "Couldn't load this recording"
+      : `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
+  }
+}
+
+if (!customElements.get("radio-transcriptions-card")) {
+  customElements.define("radio-transcriptions-card", RadioTranscriptionsCard);
+}
