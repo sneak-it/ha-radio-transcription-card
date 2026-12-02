@@ -10,11 +10,13 @@ const now = Date.now(), m = 60000;
 const row = (minsAgo, text, audio = true) => ({ s: text.slice(0, 255), lu: (now - minsAgo * m) / 1000, a: {
   text, frequency: "155.1075", timestamp: new Date(now - minsAgo * m).toISOString(),
   ...(audio ? { audio_url: `media-source://media_source/local/radio-audio/${minsAgo}.wav` } : {}) } });
-const subs = [], ready = new Set(), calls = [];
+const subs = [], ready = [], calls = [];
+// Listeners live in an array dispatched in place, as home-assistant-js-websocket before 9.9.0 does.
+const fireReady = () => ready.forEach((fn) => fn(connection));
 const connection = {
   subscribeMessage: (cb, msg, opts) => { const sub = { cb, msg, opts, live: true }; subs.push(sub); return Promise.resolve(async () => { sub.live = false; }); },
-  addEventListener: (ev, fn) => ev === "ready" && ready.add(fn),
-  removeEventListener: (ev, fn) => ev === "ready" && ready.delete(fn),
+  addEventListener: (ev, fn) => ev === "ready" && ready.push(fn),
+  removeEventListener: (ev, fn) => ev === "ready" && ready.includes(fn) && ready.splice(ready.indexOf(fn), 1),
 };
 const hass = (extra = {}) => ({ config: { time_zone: "America/New_York" }, states: { [ENTITY]: { state: "", attributes: {} } },
   connection, callWS: async (msg) => { calls.push(msg); return { url: "clip.wav" }; }, ...extra });
@@ -33,6 +35,7 @@ const nearHoursAgo = (iso, h) => Math.abs(Date.parse(iso) - (now - h * 60 * m)) 
     && first.msg.include_start_time_state === false && first.msg.significant_changes_only === false
     && first.msg.minimal_response === false && first.msg.no_attributes === false && first.opts?.resubscribe === false
     && nearHoursAgo(first.msg.start_time, 24));
+  ok("loading state before history arrives", root.querySelector("li.empty")?.textContent === "Loading transmissions…" && root.querySelector(".count").textContent === "");
   push([row(2000, "too old"), row(30, "older", false), row(5, ""), row(1, "<b>not bold</b>")]);
   ok("drops entries older than 24 h", rows().length === 3);
   ok("newest first", texts()[0] === "<b>not bold</b>");
@@ -58,15 +61,23 @@ const nearHoursAgo = (iso, h) => Math.abs(Date.parse(iso) - (now - h * 60 * m)) 
   ok("newest first across messages", texts().slice(0, 3).join("|") === "brand new|<b>not bold</b>|in between");
   push([row(2, "other sensor")], { live: true, id: "sensor.other" });
   ok("other entities' rows are ignored", !texts().includes("other sensor"));
-  const before = subs.length;
-  [...ready].forEach((fn) => fn(connection));
-  ok("reconnect subscribes again", subs.length === before + 1 && subs.at(-1).msg.entity_ids.join() === ENTITY);
-  const handlers = [...ready], last = subs.at(-1);
+  const dropped = subs.at(-1), second = make({ entity: ENTITY }), mid = subs.length;
+  fireReady();
+  await tick();
+  const fresh = subs.slice(mid), has = (c, t) => c.shadowRoot.textContent.includes(t);
+  push([row(0.5, "via first")], { live: true, sub: fresh[0] });
+  push([row(0.6, "via second")], { live: true, sub: fresh[1] });
+  ok("reconnect subscribes each card again, once", fresh.length === 2 && fresh.every((s) => s.msg.entity_ids.join() === ENTITY)
+    && [card, second].every((c) => has(c, "via first") !== has(c, "via second")));
+  ok("reconnect leaves the dropped subscriptions alone", dropped.live && subs[mid - 1].live);
+  ok("rows kept across a reconnect", texts().includes("brand new"));
+  const cardSub = has(card, "via first") ? fresh[0] : fresh[1], handlers = [...ready];
+  second.remove();
   card.remove();
   await tick();
-  ok("disconnect unsubscribes", !last.live && ready.size === 0);
+  ok("disconnect unsubscribes", !cardSub.live && ready.length === 0);
   handlers.forEach((fn) => fn(connection));
-  ok("ready after removal does nothing", subs.length === before + 1);
+  ok("ready after removal does nothing", subs.length === mid + 2);
   const missing = make({ entity: "sensor.nope" });
   ok("missing sensor explains itself", missing.shadowRoot.querySelector("li.empty").textContent === "sensor.nope not found. Choose the app's Radio Transcription sensor.");
   missing.remove();
@@ -88,13 +99,20 @@ const nearHoursAgo = (iso, h) => Math.abs(Date.parse(iso) - (now - h * 60 * m)) 
   push([row(90, "too old"), row(20, "kept"), row(10, "newest")]);
   ok("maximum and period wording", o.querySelectorAll("li.row").length === 1 && o.querySelector(".count").textContent === "1 of 2 transmissions in the last hour");
   ok("show_frequency false hides the badge", o.querySelector(".freq").hidden);
+  o.querySelector("li.row button").click();
+  await new Promise((r) => setTimeout(r, 300));
+  let paused = 0;
+  opts._audio.pause = () => paused++;
+  push([row(5, "newer")], { live: true });
+  ok("a playing row pushed out by the maximum stops playing", paused > 0 && !o.querySelector("li.active") && !opts._active);
   opts.setConfig({ entity: ENTITY, title: "Fire", hours_to_show: 1, max_transmissions: 5 });
   ok("other option changes re-render without resubscribing", subs.at(-1) === oSub && o.querySelector("h2").textContent === "Fire"
-    && o.querySelector(".count").textContent === "2 transmissions in the last hour" && !o.querySelector(".freq").hidden);
+    && o.querySelector(".count").textContent === "3 transmissions in the last hour" && !o.querySelector(".freq").hidden);
   opts.setConfig({ entity: ENTITY, hours_to_show: 48 });
   await tick();
   const hSub = subs.at(-1);
-  ok("changing hours_to_show resubscribes", hSub !== oSub && !oSub.live && nearHoursAgo(hSub.msg.start_time, 48) && !o.querySelector("li.row"));
+  ok("changing hours_to_show resubscribes", hSub !== oSub && !oSub.live && nearHoursAgo(hSub.msg.start_time, 48) && !o.querySelector("li.row")
+    && o.querySelector("li.empty")?.textContent === "Loading transmissions…");
   opts.setConfig({ entity: "sensor.other", hours_to_show: 48 });
   push([row(5, "stale")], { sub: hSub, live: true });
   ok("rows from the previous entity are ignored", subs.at(-1).msg.entity_ids.join() === "sensor.other" && !o.textContent.includes("stale"));

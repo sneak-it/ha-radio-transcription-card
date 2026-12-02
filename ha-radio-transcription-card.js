@@ -72,7 +72,12 @@ const key = (e) => `${e.timestamp}\n${e.audio_url}\n${e.text}`;
 
 class RadioTranscriptionsCard extends HTMLElement {
   _transmissions = new Map();
-  _onReady = () => this._subscribe();
+  // The reconnect already dropped the subscription. Before library 9.8, unsubscribing
+  // it would send its id, which the new connection has reused.
+  _onReady = () => {
+    this._unsub = undefined;
+    this._subscribe();
+  };
 
   static getConfigForm() {
     const labels = { title: "Title", hours_to_show: "Time period", max_transmissions: "Maximum transmissions", show_frequency: "Show frequency" };
@@ -125,6 +130,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     };
     if (prev && (prev.entity !== entity || prev.hours_to_show !== this._config.hours_to_show)) {
       this._transmissions.clear();
+      this._loaded = false;
       this._subscribe();
     }
     this._render();
@@ -151,13 +157,19 @@ class RadioTranscriptionsCard extends HTMLElement {
     clearInterval(this._timer);
     this._audio?.pause();
     this._unsubscribe();
+    this._conn?.removeEventListener("ready", this._onReady);
+    this._conn = undefined;
   }
 
   _subscribe() {
     if (!this._hass || !this._config || !this.isConnected) return;
     this._unsubscribe();
-    this._conn = this._hass.connection;
-    this._conn.addEventListener("ready", this._onReady);
+    // Before library 9.9, changing listeners while "ready" fires skips the next listener.
+    if (this._conn !== this._hass.connection) {
+      this._conn?.removeEventListener("ready", this._onReady);
+      this._conn = this._hass.connection;
+      this._conn.addEventListener("ready", this._onReady);
+    }
     this._loadError = false;
     const { entity, hours_to_show } = this._config;
     const unsub = this._conn.subscribeMessage((msg) => this._onHistory(msg), {
@@ -181,10 +193,10 @@ class RadioTranscriptionsCard extends HTMLElement {
   _unsubscribe() {
     this._unsub?.then((stop) => stop()).catch(() => {});
     this._unsub = undefined;
-    this._conn?.removeEventListener("ready", this._onReady);
   }
 
   _onHistory(msg) {
+    this._loaded = true;
     // History batches carry start_time; live changes don't, and only those are highlighted.
     const isNew = !("start_time" in msg);
     for (const { a } of msg.states?.[this._config.entity] || []) {
@@ -229,9 +241,9 @@ class RadioTranscriptionsCard extends HTMLElement {
     const period = hours_to_show === 1 ? "the last hour" : `the last ${hours_to_show} hours`;
     const n = recent.length;
     this._title.textContent = title;
-    this._count.textContent = shown.length < n
-      ? `${shown.length} of ${n} transmissions in ${period}`
-      : `${n} transmission${n === 1 ? "" : "s"} in ${period}`;
+    if (!this._loaded) this._count.textContent = "";
+    else if (shown.length < n) this._count.textContent = `${shown.length} of ${n} transmissions in ${period}`;
+    else this._count.textContent = `${n} transmission${n === 1 ? "" : "s"} in ${period}`;
     const freq = recent[0]?.e.frequency;
     this._freq.textContent = `${freq} MHz`;
     this._freq.hidden = !show_frequency || !freq;
@@ -243,6 +255,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     const nodes = [];
     if (!this._hass.states[entity]) nodes.push(this._note("empty", `${entity} not found. Choose the app's Radio Transcription sensor.`));
     else if (this._loadError) nodes.push(this._note("empty", `Couldn't load history for ${entity}.`));
+    else if (!this._loaded) nodes.push(this._note("empty", "Loading transmissions…"));
     else {
       let lastDay = today;
       for (const { e, isNew } of shown) {
@@ -257,6 +270,12 @@ class RadioTranscriptionsCard extends HTMLElement {
       if (!recent.length) nodes.push(this._note("empty", `No transmissions in ${period}.`));
     }
     this._rows = rows;
+    // A row past the maximum or out of the window takes its player controls with it.
+    if (this._active && ![...rows.values()].includes(this._active)) {
+      this._audio.pause();
+      this._active.classList.remove("active", "playing");
+      this._active = undefined;
+    }
     // One call, so a playing row is moved rather than removed and keeps playing.
     this._feed.replaceChildren(...nodes);
   }
