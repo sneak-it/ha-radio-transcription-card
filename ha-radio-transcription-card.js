@@ -316,8 +316,14 @@ class RadioTranscriptionsCard extends HTMLElement {
       this._active.classList.remove("active", "playing");
       this._active = undefined;
     }
+    // Detaching rows drops focus and, if a row had it, the scroll position. Below the top, the
+    // first shown row stays put; at the top, new rows show.
+    const feed = this._feed, top = feed.scrollTop, focused = this.shadowRoot.activeElement;
+    const anchor = feed.querySelector("li.row"), from = anchor?.offsetTop;
     // One call, so a playing row is moved rather than removed and keeps playing.
-    this._feed.replaceChildren(...nodes);
+    feed.replaceChildren(...nodes);
+    feed.scrollTop = top < 1 ? 0 : top + (anchor?.parentNode === feed ? anchor.offsetTop - from : 0);
+    if (focused?.isConnected) focused.focus({ preventScroll: true });
   }
 
   _note(cls, text) {

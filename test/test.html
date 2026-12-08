@@ -191,6 +191,19 @@ const nearHoursAgo = (iso, h) => Math.abs(Date.parse(iso) - (now - h * 60 * m)) 
   }
   ok("retrying a recording that failed to sign plays that recording", signed.length === 3 && flaky._audio.src.endsWith("/2.wav"));
   flaky.remove();
+  const scroller = make({ entity: ENTITY });
+  push(Array.from({ length: 40 }, (_, i) => row(i + 1, `r${i}`)));
+  const feed = scroller.shadowRoot.querySelector("ol"), held = feed.querySelectorAll("li.row")[20], place = () => held.offsetTop - feed.scrollTop;
+  feed.scrollTop = 300;
+  const was = place();
+  held.querySelector("button").focus({ preventScroll: true });
+  push([row(0.1, "live")], { live: true });
+  ok("scrolled down, a new transmission keeps the place and focus", feed.scrollTop > 300 && place() === was
+    && scroller.shadowRoot.activeElement === held.querySelector("button"));
+  feed.scrollTop = 0;
+  push([row(0.05, "newest")], { live: true });
+  ok("at the top, a new transmission shows", feed.scrollTop === 0 && feed.querySelector("li.row p").textContent === "newest");
+  scroller.remove();
   const entry = (window.customCards || []).find((c) => c.type === "radio-transcriptions-card");
   ok("listed in the card picker", entry?.preview === true && entry.documentationURL === "https://github.com/sneak-it/ha-radio-transcription-card" && !!entry.name);
   const Card = customElements.get("radio-transcriptions-card"), form = Card.getConfigForm?.() || { schema: [] };
