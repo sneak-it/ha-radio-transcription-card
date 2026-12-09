@@ -817,6 +817,93 @@ check("the card notices the sensor appearing", () => {
   );
 });
 
+check("switching recordings resets the previous row", async () => {
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass());
+  e.push([row(1, "A"), row(2, "B")]);
+  const [a, b] = rows(card.shadowRoot);
+  a.querySelector("button").click();
+  await wait(10);
+  b.querySelector("button").click();
+  await wait(10);
+  eq(a.querySelector("button ha-icon").getAttribute("icon"), "mdi:play", "first row's icon");
+  ok(a.querySelector("button").getAttribute("aria-label").startsWith("Play "), "first row's label");
+  ok(!a.classList.contains("active"), "first row still active");
+});
+check("a row being signed shows Loading, not the previous recording's time", async () => {
+  let release;
+  const sign = async ({ media_content_id: id }) =>
+    id.endsWith("/2.wav")
+      ? new Promise((r) => (release = () => r({ url: "2.wav" })))
+      : { url: "1.wav" };
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass({ callWS: sign }));
+  e.push([row(1, "A"), row(2, "B")]);
+  const [a, b] = rows(card.shadowRoot);
+  a.querySelector("button").click();
+  await wait(10);
+  FakeAudio.last.progress(7, 12);
+  b.querySelector("button").click();
+  await wait(10);
+  eq(b.querySelector(".clock").textContent, "Loading", "clock while signing");
+  release();
+  await wait(10);
+  eq(b.querySelector(".clock").textContent, "0:00 / -:--", "clock once playing");
+});
+check("pausing before playback starts is not an error", async () => {
+  FakeAudio.hold = true;
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass());
+  e.push([row(1, "A")]);
+  const button = rows(card.shadowRoot)[0].querySelector("button");
+  button.click();
+  await wait(10);
+  button.click();
+  await wait(10);
+  eq(button.querySelector("ha-icon").getAttribute("icon"), "mdi:play", "icon");
+});
+check("a recording that can't load says so", async () => {
+  const failing = async () => {
+    throw new Error("expired");
+  };
+  for (const [hassExtra, after] of [
+    [{ callWS: failing }, () => {}],
+    [{}, () => FakeAudio.last.fail()],
+  ]) {
+    const e = env(),
+      card = mount({ entity: ENTITY }, e.hass(hassExtra));
+    e.push([row(1, "gone")]);
+    const li = rows(card.shadowRoot)[0];
+    li.querySelector("button").click();
+    await wait(10);
+    after();
+    await wait(10);
+    eq(li.querySelector(".clock").textContent, "Couldn't load this recording", "clock");
+    ok(
+      li
+        .querySelector("button")
+        .getAttribute("aria-label")
+        .endsWith(", Couldn't load this recording"),
+      "button label",
+    );
+  }
+});
+check("removing the card while a link is signed doesn't play", async () => {
+  let release;
+  const e = env(),
+    card = mount(
+      { entity: ENTITY },
+      e.hass({ callWS: () => new Promise((r) => (release = () => r({ url: "1.wav" }))) }),
+    );
+  e.push([row(1, "A")]);
+  rows(card.shadowRoot)[0].querySelector("button").click();
+  await wait(10);
+  card.remove();
+  release();
+  await wait(10);
+  ok(FakeAudio.last.paused, "audio plays after removal");
+});
+
 check("listed in the card picker", () => {
   const entry = (window.customCards || []).find((c) => c.type === "radio-transcriptions-card");
   ok(entry?.preview === true && !!entry.name, "missing or no preview");

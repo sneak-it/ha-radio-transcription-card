@@ -70,6 +70,8 @@ const STYLE = `
   .clock { font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
 `;
 
+// Home Assistant has no translation for this.
+const FAILED = "Couldn't load this recording";
 const clock = (s) =>
   Number.isFinite(s)
     ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`
@@ -203,7 +205,7 @@ class RadioTranscriptionsCard extends HTMLElement {
 
   disconnectedCallback() {
     clearInterval(this._timer);
-    this._audio?.pause();
+    if (this._audio) this._stopPlayback();
     this._unsubscribe();
     this._conn?.removeEventListener("ready", this._onReady);
     this._conn = undefined;
@@ -474,11 +476,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     this._rows = rows;
     this._days = days;
     // A row past the maximum or out of the window takes its player controls with it.
-    if (this._active && ![...rows.values()].includes(this._active)) {
-      this._audio.pause();
-      this._active.classList.remove("active", "playing");
-      this._active = undefined;
-    }
+    if (this._active && ![...rows.values()].includes(this._active)) this._stopPlayback();
     // Below the top, the first visible row stays put; at the top, new rows show.
     const feed = this._feed,
       top = feed.scrollTop,
@@ -545,10 +543,12 @@ class RadioTranscriptionsCard extends HTMLElement {
     time.textContent = this._time.format(new Date(time.dateTime));
     if (!button) return;
     const playing = li.classList.contains("playing");
-    button.setAttribute(
-      "aria-label",
-      `${this._t(`ui.card.media_player.media_${playing ? "pause" : "play"}`, playing ? "Pause" : "Play")} ${time.textContent}`,
+    const action = this._t(
+      `ui.card.media_player.media_${playing ? "pause" : "play"}`,
+      playing ? "Pause" : "Play",
     );
+    const failed = li.classList.contains("failed") ? `, ${FAILED}` : "";
+    button.setAttribute("aria-label", `${action} ${time.textContent}${failed}`);
     li.querySelector("input").setAttribute(
       "aria-label",
       this._t("ui.card.media_player.track_position", "Track position"),
@@ -562,13 +562,9 @@ class RadioTranscriptionsCard extends HTMLElement {
       else audio.pause();
       return;
     }
-    audio.pause();
-    // Until the new link is signed, the loaded recording belongs to the previous row.
-    audio.removeAttribute("src");
-    this._active?.classList.remove("active", "playing");
+    this._stopPlayback();
     this._active = li;
-    li.classList.add("active");
-    li.querySelector(".clock").textContent = this._t("ui.common.loading", "Loading");
+    this._setStatus(li, "loading");
     try {
       // Signed when played: links expire, and a Home Assistant restart voids them.
       const { url } = await this._hass.callWS({
@@ -578,24 +574,47 @@ class RadioTranscriptionsCard extends HTMLElement {
       if (this._active !== li) return;
       audio.src = url;
       await audio.play();
-    } catch {
-      if (this._active !== li) return;
-      li.querySelector(".clock").textContent = "";
-      li.querySelector("button ha-icon").setAttribute("icon", "mdi:alert-circle-outline");
+    } catch (err) {
+      // A pause or another recording interrupted play(); that isn't a failure.
+      if (this._active !== li || err?.name === "AbortError") return;
+      this._setStatus(li, "failed");
     }
   }
 
-  _sync() {
-    const li = this._active;
-    if (!li) return;
+  _stopPlayback() {
     const audio = this._audio;
-    const playing = !audio.paused && !audio.ended;
-    li.classList.toggle("playing", playing);
-    li.querySelector("button ha-icon").setAttribute(
-      "icon",
-      audio.error ? "mdi:alert-circle-outline" : playing ? "mdi:pause" : "mdi:play",
-    );
+    audio.pause();
+    // Removing src alone keeps the recording loaded; load() unloads it.
+    audio.removeAttribute("src");
+    audio.load();
+    if (this._active) this._setStatus(this._active, "idle");
+    this._active = undefined;
+  }
+
+  // The only place a row's playback classes, icon, clock and label change.
+  _setStatus(li, status, text = "") {
+    li.classList.toggle("active", status !== "idle");
+    li.classList.toggle("playing", status === "playing");
+    li.classList.toggle("failed", status === "failed");
+    const icon = { failed: "mdi:alert-circle-outline", playing: "mdi:pause" }[status] || "mdi:play";
+    li.querySelector("button ha-icon").setAttribute("icon", icon);
+    const loading = this._t("ui.common.loading", "Loading");
+    li.querySelector(".clock").textContent = { loading, failed: FAILED }[status] ?? text;
     this._localizeRow(li);
+  }
+
+  _sync() {
+    const li = this._active,
+      audio = this._audio;
+    // Without a source, the row's link is still being signed.
+    if (!li || !audio.src) return;
+    if (audio.error) return this._setStatus(li, "failed");
+    const playing = !audio.paused && !audio.ended;
+    this._setStatus(
+      li,
+      playing ? "playing" : "paused",
+      `${clock(audio.currentTime)} / ${clock(audio.duration)}`,
+    );
     const seek = li.querySelector("input");
     seek.max = Number.isFinite(audio.duration) ? audio.duration : 0;
     seek.value = audio.currentTime;
@@ -603,9 +622,6 @@ class RadioTranscriptionsCard extends HTMLElement {
       "--played",
       `${(100 * audio.currentTime) / (audio.duration || 1)}%`,
     );
-    li.querySelector(".clock").textContent = audio.error
-      ? ""
-      : `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
   }
 }
 
