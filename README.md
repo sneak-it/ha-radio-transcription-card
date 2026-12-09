@@ -31,13 +31,13 @@ goes: 10 days, unless you change its `purge_keep_days`.
 Playback needs `audio_recording: true` in the app. Transmissions older than the
 app's `audio_retention_days` still show their text, but can't be played.
 
-| Option | Default | Meaning |
-|---|---|---|
-| `entity` | required | The app's Radio Transcription sensor. |
-| `title` | none | Card title. |
-| `hours_to_show` | `24` | How many hours back to show. |
-| `max_transmissions` | no maximum | The most transmissions to list. |
-| `show_frequency` | `true` | Show the frequency badge. |
+| Option              | Default    | Meaning                               |
+| ------------------- | ---------- | ------------------------------------- |
+| `entity`            | required   | The app's Radio Transcription sensor. |
+| `title`             | none       | Card title.                           |
+| `hours_to_show`     | `24`       | How many hours back to show.          |
+| `max_transmissions` | no maximum | The most transmissions to list.       |
+| `show_frequency`    | `true`     | Show the frequency badge.             |
 
 ```yaml
 type: custom:radio-transcriptions-card
@@ -50,9 +50,12 @@ show_frequency: true
 
 ## Development
 
-The checks in `test/test.html` run in headless Chrome: `sh test/run.sh`. Set
-`CHROME` to a Chrome or chrome-headless-shell binary if `google-chrome` isn't on
-your PATH.
+The checks in `test/test.js` run in headless Chrome: `npm test`. Set `CHROME`
+to a Chrome or chrome-headless-shell binary if `google-chrome` isn't on your
+PATH.
+
+After `npm install`, `npm run lint` runs ESLint and checks formatting, and
+`npm run format` applies Prettier.
 
 ## Support
 

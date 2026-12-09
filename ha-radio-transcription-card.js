@@ -70,7 +70,10 @@ const STYLE = `
   .clock { font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
 `;
 
-const clock = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "-:--");
+const clock = (s) =>
+  Number.isFinite(s)
+    ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`
+    : "-:--";
 const key = (e) => `${e.timestamp}\n${e.audio_url}\n${e.text}`;
 
 class RadioTranscriptionsCard extends HTMLElement {
@@ -84,32 +87,48 @@ class RadioTranscriptionsCard extends HTMLElement {
 
   static getConfigForm() {
     const helpers = {
-      hours_to_show: "Hours back to show. The recorder decides how far back history goes (10 days by default).",
+      hours_to_show:
+        "Hours back to show. The recorder decides how far back history goes (10 days by default).",
       max_transmissions: "Leave empty for no maximum.",
     };
     return {
       schema: [
-        { name: "entity", required: true, selector: { entity: { filter: { domain: "sensor", integration: "mqtt" } } } },
+        {
+          name: "entity",
+          required: true,
+          selector: { entity: { filter: { domain: "sensor", integration: "mqtt" } } },
+        },
         { name: "title", selector: { text: {} } },
         {
           type: "grid",
           name: "",
           schema: [
-            { name: "hours_to_show", default: 24, selector: { number: { min: 1, step: 1, mode: "box" } } },
+            {
+              name: "hours_to_show",
+              default: 24,
+              selector: { number: { min: 1, step: 1, mode: "box" } },
+            },
             { name: "max_transmissions", selector: { number: { min: 1, step: 1, mode: "box" } } },
           ],
         },
         { name: "show_frequency", default: true, selector: { boolean: {} } },
       ],
       // Other fields get Home Assistant's own labels: Entity, Title, Hours to show, Show frequency.
-      computeLabel: (s, localize) => (s.name === "max_transmissions" ? localize?.("ui.panel.lovelace.editor.card.generic.maximum") : undefined),
+      computeLabel: (s, localize) =>
+        s.name === "max_transmissions"
+          ? localize?.("ui.panel.lovelace.editor.card.generic.maximum")
+          : undefined,
       computeHelper: (s) => helpers[s.name],
     };
   }
 
   static getStubConfig(hass) {
     const ours = Object.values(hass.entities || {})
-      .filter((e) => e.entity_id.startsWith("sensor.") && hass.devices?.[e.device_id]?.manufacturer === "RTL-FM Transcriber")
+      .filter(
+        (e) =>
+          e.entity_id.startsWith("sensor.") &&
+          hass.devices?.[e.device_id]?.manufacturer === "RTL-FM Transcriber",
+      )
       .map((e) => e.entity_id);
     return { entity: ours.find((id) => id.endsWith("_radio_transcription")) || ours[0] || "" };
   }
@@ -117,12 +136,22 @@ class RadioTranscriptionsCard extends HTMLElement {
   setConfig(config) {
     // The editor clears a field to undefined, null or "".
     const set = (v) => v !== undefined && v !== null && v !== "";
-    const { entity, title, hours_to_show: hours, max_transmissions: max, show_frequency: freq } = config;
-    if (typeof entity !== "string" || !entity) throw new Error("Set entity to the app's Radio Transcription sensor.");
+    const {
+      entity,
+      title,
+      hours_to_show: hours,
+      max_transmissions: max,
+      show_frequency: freq,
+    } = config;
+    if (typeof entity !== "string" || !entity)
+      throw new Error("Set entity to the app's Radio Transcription sensor.");
     if (set(title) && typeof title !== "string") throw new Error("title must be text.");
-    if (set(hours) && !(Number.isFinite(hours) && hours > 0)) throw new Error("hours_to_show must be a number greater than 0.");
-    if (set(max) && !(Number.isInteger(max) && max >= 1)) throw new Error("max_transmissions must be a whole number of 1 or more.");
-    if (set(freq) && typeof freq !== "boolean") throw new Error("show_frequency must be true or false.");
+    if (set(hours) && !(Number.isFinite(hours) && hours > 0))
+      throw new Error("hours_to_show must be a number greater than 0.");
+    if (set(max) && !(Number.isInteger(max) && max >= 1))
+      throw new Error("max_transmissions must be a whole number of 1 or more.");
+    if (set(freq) && typeof freq !== "boolean")
+      throw new Error("show_frequency must be true or false.");
     const prev = this._config;
     this._config = {
       entity,
@@ -148,7 +177,11 @@ class RadioTranscriptionsCard extends HTMLElement {
     this._hass = hass;
     if (!this._unsub) this._subscribe();
     if (!this._feed) this._render();
-    else if (hass.locale !== old.locale || hass.localize !== old.localize || hass.config?.time_zone !== old.config?.time_zone) {
+    else if (
+      hass.locale !== old.locale ||
+      hass.localize !== old.localize ||
+      hass.config?.time_zone !== old.config?.time_zone
+    ) {
       this._localize();
       for (const row of this._rows.values()) this._localizeRow(row);
       this._render();
@@ -182,16 +215,20 @@ class RadioTranscriptionsCard extends HTMLElement {
     }
     this._loadError = false;
     const { entity, hours_to_show } = this._config;
-    const unsub = this._conn.subscribeMessage((msg) => this._onHistory(msg), {
-      type: "history/stream",
-      entity_ids: [entity],
-      start_time: new Date(Date.now() - hours_to_show * 3600000).toISOString(),
-      include_start_time_state: false,
-      // Otherwise a transmission repeating the previous text, an attribute-only change, is dropped.
-      significant_changes_only: false,
-      minimal_response: false,
-      no_attributes: false,
-    }, { resubscribe: false }); // A reconnect fires "ready", which subscribes from a fresh start_time.
+    const unsub = this._conn.subscribeMessage(
+      (msg) => this._onHistory(msg),
+      {
+        type: "history/stream",
+        entity_ids: [entity],
+        start_time: new Date(Date.now() - hours_to_show * 3600000).toISOString(),
+        include_start_time_state: false,
+        // Otherwise a transmission repeating the previous text, an attribute-only change, is dropped.
+        significant_changes_only: false,
+        minimal_response: false,
+        no_attributes: false,
+      },
+      { resubscribe: false },
+    ); // A reconnect fires "ready", which subscribes from a fresh start_time.
     this._unsub = unsub;
     unsub.catch(() => {
       if (this._unsub !== unsub) return;
@@ -220,20 +257,41 @@ class RadioTranscriptionsCard extends HTMLElement {
 
   _build() {
     const root = this.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${STYLE}</style>
+    root.innerHTML = /* HTML */ `<style>
+        ${STYLE}
+      </style>
       <ha-card>
         <header>
           <div class="badge"><ha-icon icon="mdi:radio-handheld"></ha-icon></div>
-          <div><h2></h2><p class="count"><ha-icon icon="mdi:message-text-outline"></ha-icon><span class="n"></span><ha-icon icon="mdi:history"></ha-icon><span class="period"></span></p></div>
+          <div>
+            <h2></h2>
+            <p class="count">
+              <ha-icon icon="mdi:message-text-outline"></ha-icon><span class="n"></span
+              ><ha-icon icon="mdi:history"></ha-icon><span class="period"></span>
+            </p>
+          </div>
           <span class="freq"></span>
         </header>
         <ol></ol>
       </ha-card>`;
-    [this._title, this._count, this._n, this._period, this._freq, this._feed] = ["h2", "p.count", ".n", ".period", ".freq", "ol"].map((s) => root.querySelector(s));
+    [this._title, this._count, this._n, this._period, this._freq, this._feed] = [
+      "h2",
+      "p.count",
+      ".n",
+      ".period",
+      ".freq",
+      "ol",
+    ].map((s) => root.querySelector(s));
     this._rows = new Map();
     this._days = new Map();
     // Read here, as a removed card's list already reports 0.
-    this._feed.addEventListener("scroll", () => { this._top = this._feed.scrollTop; }, { passive: true });
+    this._feed.addEventListener(
+      "scroll",
+      () => {
+        this._top = this._feed.scrollTop;
+      },
+      { passive: true },
+    );
     this._localize();
     this._audio = new Audio();
     for (const ev of ["play", "pause", "ended", "timeupdate", "durationchange", "error"]) {
@@ -243,25 +301,81 @@ class RadioTranscriptionsCard extends HTMLElement {
 
   // Applies the profile's language and its number, time, date and time zone settings the way the frontend does.
   _localize() {
-    const { language = "en", number_format, time_format, date_format, time_zone } = this._hass.locale || {};
-    const numbers = { comma_decimal: ["en-US", "en"], decimal_comma: ["de", "es", "it"], space_comma: ["fr", "sv", "cs"], quote_decimal: ["de-CH"], none: "en-US", system: undefined };
-    this._num = new Intl.NumberFormat(number_format in numbers ? numbers[number_format] : language, { useGrouping: number_format !== "none" });
-    this._hours = new Intl.NumberFormat(language, { style: "unit", unit: "hour", unitDisplay: "long" });
-    const timeZone = time_zone === "local" ? Intl.DateTimeFormat().resolvedOptions().timeZone : this._hass.config?.time_zone;
-    const h12 = time_format === "12" || (time_format !== "24"
-      && new Date(2023, 0, 1, 22).toLocaleString(time_format === "system" ? undefined : language).includes("10"));
-    this._time = new Intl.DateTimeFormat(language, { timeZone, hour: h12 ? "numeric" : "2-digit", minute: "2-digit", second: "2-digit", hourCycle: h12 ? "h12" : "h23" });
-    this._date = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const {
+      language = "en",
+      number_format,
+      time_format,
+      date_format,
+      time_zone,
+    } = this._hass.locale || {};
+    const numbers = {
+      comma_decimal: ["en-US", "en"],
+      decimal_comma: ["de", "es", "it"],
+      space_comma: ["fr", "sv", "cs"],
+      quote_decimal: ["de-CH"],
+      none: "en-US",
+      system: undefined,
+    };
+    this._num = new Intl.NumberFormat(
+      number_format in numbers ? numbers[number_format] : language,
+      { useGrouping: number_format !== "none" },
+    );
+    this._hours = new Intl.NumberFormat(language, {
+      style: "unit",
+      unit: "hour",
+      unitDisplay: "long",
+    });
+    const timeZone =
+      time_zone === "local"
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone
+        : this._hass.config?.time_zone;
+    const h12 =
+      time_format === "12" ||
+      (time_format !== "24" &&
+        new Date(2023, 0, 1, 22)
+          .toLocaleString(time_format === "system" ? undefined : language)
+          .includes("10"));
+    this._time = new Intl.DateTimeFormat(language, {
+      timeZone,
+      hour: h12 ? "numeric" : "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: h12 ? "h12" : "h23",
+    });
+    this._date = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
     const dateLocale = date_format === "system" ? undefined : language;
-    const day = new Intl.DateTimeFormat(dateLocale, { timeZone, weekday: "long", year: "numeric", month: "numeric", day: "numeric" });
-    const order = { DMY: ["day", "month", "year"], MDY: ["month", "day", "year"], YMD: ["year", "month", "day"] }[date_format];
+    const day = new Intl.DateTimeFormat(dateLocale, {
+      timeZone,
+      weekday: "long",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+    });
+    const order = {
+      DMY: ["day", "month", "year"],
+      MDY: ["month", "day", "year"],
+      YMD: ["year", "month", "day"],
+    }[date_format];
     // Keeps the language's separators and puts day, month and year in the chosen order.
     this._day = (ts) => {
-      const parts = day.formatToParts(ts), values = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+      const parts = day.formatToParts(ts),
+        values = Object.fromEntries(parts.map((p) => [p.type, p.value]));
       let i = 0;
-      return parts.map((p) => (order && ["day", "month", "year"].includes(p.type) ? values[order[i++]] : p.value)).join("");
+      return parts
+        .map((p) =>
+          order && ["day", "month", "year"].includes(p.type) ? values[order[i++]] : p.value,
+        )
+        .join("");
     };
-    const yesterday = new Intl.RelativeTimeFormat(dateLocale, { numeric: "auto" }).format(-1, "day");
+    const yesterday = new Intl.RelativeTimeFormat(dateLocale, { numeric: "auto" }).format(
+      -1,
+      "day",
+    );
     this._yesterday = yesterday[0].toUpperCase() + yesterday.slice(1);
   }
 
@@ -282,7 +396,10 @@ class RadioTranscriptionsCard extends HTMLElement {
     this._title.textContent = title;
     this._title.hidden = !title;
     this._count.hidden = !this._loaded;
-    this._n.textContent = shown.length < n ? `${this._num.format(shown.length)} / ${this._num.format(n)}` : this._num.format(n);
+    this._n.textContent =
+      shown.length < n
+        ? `${this._num.format(shown.length)} / ${this._num.format(n)}`
+        : this._num.format(n);
     this._period.textContent = this._hours.format(hours_to_show);
     const freq = recent[0]?.e.frequency;
     this._freq.textContent = `${freq} MHz`;
@@ -291,11 +408,25 @@ class RadioTranscriptionsCard extends HTMLElement {
     const today = this._date.format(Date.now());
     // Date-only strings parse as UTC midnight, so this is exactly one calendar day back, DST or not.
     const yesterday = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
-    const rows = new Map(), days = new Map();
+    const rows = new Map(),
+      days = new Map();
     const nodes = [];
     if (!this._hass.states[entity]) {
-      nodes.push(this._note("empty", this._t("ui.panel.lovelace.warning.entity_not_found", `Entity not available: ${entity}`, { entity })));
-    } else if (this._loadError) nodes.push(this._note("empty", this._t("ui.components.history_charts.error", "Unable to load history")));
+      nodes.push(
+        this._note(
+          "empty",
+          this._t("ui.panel.lovelace.warning.entity_not_found", `Entity not available: ${entity}`, {
+            entity,
+          }),
+        ),
+      );
+    } else if (this._loadError)
+      nodes.push(
+        this._note(
+          "empty",
+          this._t("ui.components.history_charts.error", "Unable to load history"),
+        ),
+      );
     else if (!this._loaded) {
       const li = this._note("empty", "");
       li.innerHTML = '<ha-icon class="spin" icon="mdi:loading" role="progressbar"></ha-icon>';
@@ -306,7 +437,8 @@ class RadioTranscriptionsCard extends HTMLElement {
       for (const { e, isNew, ts } of shown) {
         const d = this._date.format(ts);
         if (d !== lastDay) {
-          const li = this._days.get(d) || this._note("day", ""), label = d === yesterday ? this._yesterday : this._day(ts);
+          const li = this._days.get(d) || this._note("day", ""),
+            label = d === yesterday ? this._yesterday : this._day(ts);
           if (li.textContent !== label) li.textContent = label;
           days.set(d, li);
           nodes.push(li);
@@ -317,7 +449,13 @@ class RadioTranscriptionsCard extends HTMLElement {
         rows.set(k, row);
         nodes.push(row);
       }
-      if (!recent.length) nodes.push(this._note("empty", this._t("ui.components.logbook.entries_not_found", "No activity found.")));
+      if (!recent.length)
+        nodes.push(
+          this._note(
+            "empty",
+            this._t("ui.components.logbook.entries_not_found", "No activity found."),
+          ),
+        );
     }
     this._rows = rows;
     this._days = days;
@@ -328,11 +466,19 @@ class RadioTranscriptionsCard extends HTMLElement {
       this._active = undefined;
     }
     // Below the top, the first visible row stays put; at the top, new rows show.
-    const feed = this._feed, top = feed.scrollTop, edge = feed.getBoundingClientRect().top;
-    const anchor = top < 1 ? undefined : [...feed.querySelectorAll("li.row")].find((li) => li.getBoundingClientRect().bottom > edge);
+    const feed = this._feed,
+      top = feed.scrollTop,
+      edge = feed.getBoundingClientRect().top;
+    const anchor =
+      top < 1
+        ? undefined
+        : [...feed.querySelectorAll("li.row")].find(
+            (li) => li.getBoundingClientRect().bottom > edge,
+          );
     const from = anchor?.offsetTop;
     this._place(nodes);
-    feed.scrollTop = top < 1 ? 0 : top + (anchor?.parentNode === feed ? anchor.offsetTop - from : 0);
+    feed.scrollTop =
+      top < 1 ? 0 : top + (anchor?.parentNode === feed ? anchor.offsetTop - from : 0);
   }
 
   // Rows that stay are never detached, so they keep focus, playback and their highlight.
@@ -340,7 +486,8 @@ class RadioTranscriptionsCard extends HTMLElement {
     const keep = new Set(nodes);
     for (const child of [...this._feed.children]) if (!keep.has(child)) child.remove();
     let at = this._feed.firstChild;
-    for (const node of nodes) node === at ? (at = at.nextSibling) : this._feed.insertBefore(node, at);
+    for (const node of nodes)
+      node === at ? (at = at.nextSibling) : this._feed.insertBefore(node, at);
   }
 
   _note(cls, text) {
@@ -366,7 +513,8 @@ class RadioTranscriptionsCard extends HTMLElement {
       button.addEventListener("click", () => this._toggle(li, e.audio_url));
       const player = document.createElement("div");
       player.className = "player";
-      player.innerHTML = '<input type="range" min="0" step="any" value="0"><span class="clock"></span>';
+      player.innerHTML =
+        '<input type="range" min="0" step="any" value="0"><span class="clock"></span>';
       player.querySelector("input").addEventListener("input", (ev) => {
         if (this._active === li) this._audio.currentTime = ev.target.value;
       });
@@ -378,12 +526,19 @@ class RadioTranscriptionsCard extends HTMLElement {
 
   // Sets a row's time and player labels for the current locale.
   _localizeRow(li) {
-    const time = li.querySelector("time"), button = li.querySelector("button");
+    const time = li.querySelector("time"),
+      button = li.querySelector("button");
     time.textContent = this._time.format(new Date(time.dateTime));
     if (!button) return;
     const playing = li.classList.contains("playing");
-    button.setAttribute("aria-label", `${this._t(`ui.card.media_player.media_${playing ? "pause" : "play"}`, playing ? "Pause" : "Play")} ${time.textContent}`);
-    li.querySelector("input").setAttribute("aria-label", this._t("ui.card.media_player.track_position", "Track position"));
+    button.setAttribute(
+      "aria-label",
+      `${this._t(`ui.card.media_player.media_${playing ? "pause" : "play"}`, playing ? "Pause" : "Play")} ${time.textContent}`,
+    );
+    li.querySelector("input").setAttribute(
+      "aria-label",
+      this._t("ui.card.media_player.track_position", "Track position"),
+    );
   }
 
   async _toggle(li, id) {
@@ -402,7 +557,10 @@ class RadioTranscriptionsCard extends HTMLElement {
     li.querySelector(".clock").textContent = this._t("ui.common.loading", "Loading");
     try {
       // Signed when played: links expire, and a Home Assistant restart voids them.
-      const { url } = await this._hass.callWS({ type: "media_source/resolve_media", media_content_id: id });
+      const { url } = await this._hass.callWS({
+        type: "media_source/resolve_media",
+        media_content_id: id,
+      });
       if (this._active !== li) return;
       audio.src = url;
       await audio.play();
@@ -419,13 +577,21 @@ class RadioTranscriptionsCard extends HTMLElement {
     const audio = this._audio;
     const playing = !audio.paused && !audio.ended;
     li.classList.toggle("playing", playing);
-    li.querySelector("button ha-icon").setAttribute("icon", audio.error ? "mdi:alert-circle-outline" : playing ? "mdi:pause" : "mdi:play");
+    li.querySelector("button ha-icon").setAttribute(
+      "icon",
+      audio.error ? "mdi:alert-circle-outline" : playing ? "mdi:pause" : "mdi:play",
+    );
     this._localizeRow(li);
     const seek = li.querySelector("input");
     seek.max = Number.isFinite(audio.duration) ? audio.duration : 0;
     seek.value = audio.currentTime;
-    seek.parentElement.style.setProperty("--played", `${(100 * audio.currentTime) / (audio.duration || 1)}%`);
-    li.querySelector(".clock").textContent = audio.error ? "" : `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
+    seek.parentElement.style.setProperty(
+      "--played",
+      `${(100 * audio.currentTime) / (audio.duration || 1)}%`,
+    );
+    li.querySelector(".clock").textContent = audio.error
+      ? ""
+      : `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
   }
 }
 
