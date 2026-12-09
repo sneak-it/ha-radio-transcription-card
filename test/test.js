@@ -965,6 +965,22 @@ check("in a narrow card the text sits under the time", () => {
   eq(Math.round(text.left), Math.round(time.left), "text start");
 });
 
+check("a cleared show_frequency shows the badge", () => {
+  const e = env(),
+    card = mount({ entity: ENTITY, show_frequency: "" }, e.hass());
+  e.push([row(1, "x")]);
+  ok(!card.shadowRoot.querySelector(".freq").hidden, "badge hidden");
+});
+check("the frequency follows the number format", () => {
+  const e = env(),
+    card = mount(
+      { entity: ENTITY },
+      e.hass({ locale: { language: "de", number_format: "decimal_comma" } }),
+    );
+  e.push([row(1, "x")]);
+  eq(card.shadowRoot.querySelector(".freq").textContent, "155,1075 MHz", "badge");
+});
+
 check("listed in the card picker", () => {
   const entry = (window.customCards || []).find((c) => c.type === "radio-transcriptions-card");
   ok(entry?.preview === true && !!entry.name, "missing or no preview");

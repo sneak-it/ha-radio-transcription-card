@@ -119,7 +119,8 @@ class RadioTranscriptionsCard extends HTMLElement {
         },
         { name: "show_frequency", default: true, selector: { boolean: {} } },
       ],
-      // Other fields get Home Assistant's own labels: Entity, Title, Hours to show, Show frequency.
+      // Home Assistant labels Entity, Title and Hours to show; it has no label for
+      // Show frequency, so that one stays English.
       computeLabel: (s, localize) =>
         s.name === "max_transmissions"
           ? localize?.("ui.panel.lovelace.editor.card.generic.maximum")
@@ -164,7 +165,7 @@ class RadioTranscriptionsCard extends HTMLElement {
       title: title || "",
       hours_to_show: set(hours) ? hours : 24,
       max_transmissions: set(max) ? max : undefined,
-      show_frequency: freq ?? true,
+      show_frequency: set(freq) ? freq : true,
     };
     if (prev && (prev.entity !== entity || prev.hours_to_show !== this._config.hours_to_show)) {
       this._transmissions.clear();
@@ -336,10 +337,8 @@ class RadioTranscriptionsCard extends HTMLElement {
       none: "en-US",
       system: undefined,
     };
-    this._num = new Intl.NumberFormat(
-      number_format in numbers ? numbers[number_format] : language,
-      { useGrouping: number_format !== "none" },
-    );
+    this._numLocale = number_format in numbers ? numbers[number_format] : language;
+    this._num = new Intl.NumberFormat(this._numLocale, { useGrouping: number_format !== "none" });
     this._hours = new Intl.NumberFormat(language, {
       style: "unit",
       unit: "hour",
@@ -422,7 +421,16 @@ class RadioTranscriptionsCard extends HTMLElement {
         : this._num.format(n);
     this._period.textContent = this._hours.format(hours_to_show);
     const freq = recent[0]?.e.frequency;
-    this._freq.textContent = `${freq} MHz`;
+    const mhz = Number(freq),
+      digits = String(freq).split(".")[1]?.length ?? 0;
+    const shownFreq = Number.isFinite(mhz)
+      ? new Intl.NumberFormat(this._numLocale, {
+          minimumFractionDigits: digits,
+          maximumFractionDigits: digits,
+          useGrouping: false,
+        }).format(mhz)
+      : freq;
+    this._freq.textContent = `${shownFreq} MHz`;
     this._freq.hidden = !show_frequency || !freq;
 
     const today = this._date.format(Date.now());
