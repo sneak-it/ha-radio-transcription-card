@@ -1,5 +1,15 @@
 // Behaviour checks for the card; loaded by test.html before the card script.
-customElements.define("ha-card", class extends HTMLElement {});
+// A block, as Home Assistant's is; container queries skip inline boxes.
+customElements.define(
+  "ha-card",
+  class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML =
+        "<style>:host { display: block; }</style><slot></slot>";
+    }
+  },
+);
 customElements.define("ha-icon", class extends HTMLElement {});
 const NOW = Date.UTC(2026, 5, 15, 16);
 let clockNow = NOW;
@@ -902,6 +912,57 @@ check("removing the card while a link is signed doesn't play", async () => {
   release();
   await wait(10);
   ok(FakeAudio.last.paused, "audio plays after removal");
+});
+
+const lines = (el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+};
+check("times stay on one line and the text lines up", () => {
+  for (const language of ["en", "ko"]) {
+    const e = env(),
+      card = mount(
+        { entity: ENTITY },
+        e.hass({
+          config: { time_zone: "UTC" },
+          locale: {
+            language,
+            time_format: "12",
+            date_format: "language",
+            number_format: "language",
+            time_zone: "server",
+          },
+        }),
+      );
+    e.push([at(day(0), "10:22:05", "ten"), at(day(0), "09:22:05", "nine")]);
+    for (const li of rows(card.shadowRoot))
+      eq(
+        lines(li.querySelector("time")),
+        1,
+        `${language} lines in ${li.querySelector("time").textContent}`,
+      );
+    eq(
+      new Set(rows(card.shadowRoot).map((li) => li.querySelector("p").getBoundingClientRect().left))
+        .size,
+      1,
+      `${language} text start positions`,
+    );
+  }
+});
+check("in a narrow card the text sits under the time", () => {
+  const box = document.createElement("div");
+  box.style.width = "360px";
+  document.body.append(box);
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass(), box);
+  e.push([row(1, "narrow")]);
+  const li = rows(card.shadowRoot)[0],
+    time = li.querySelector("time").getBoundingClientRect(),
+    text = li.querySelector("p").getBoundingClientRect();
+  box.remove();
+  ok(text.top >= time.bottom - 1, "text beside the time");
+  eq(Math.round(text.left), Math.round(time.left), "text start");
 });
 
 check("listed in the card picker", () => {

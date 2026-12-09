@@ -20,15 +20,19 @@ const STYLE = `
   ol {
     list-style: none; margin: 0; padding: 0 8px 8px; max-height: 420px; overflow-y: auto;
     scrollbar-width: thin; border-top: 1px solid var(--divider-color); overflow-anchor: none;
+    display: grid; grid-template-columns: max-content 1fr 32px; column-gap: 12px;
   }
+  /* The list sizes the time column for every row; without subgrid, each row sizes its own. */
   li.row {
-    display: grid; grid-template-columns: 4.6em 1fr 32px; column-gap: 12px; align-items: start;
-    padding: 10px 8px;
+    grid-column: 1 / -1; display: grid; grid-template-columns: max-content 1fr 32px;
+    grid-template-columns: subgrid; column-gap: 12px; align-items: start; padding: 10px 8px;
   }
+  li.day, li.empty { grid-column: 1 / -1; }
   li.row + li.row { box-shadow: 0 -1px 0 var(--divider-color); }
   li.row button { grid-column: 3; grid-row: 1; }
   @container (max-width: 420px) {
-    li.row { grid-template-columns: 1fr 32px; }
+    ol { grid-template-columns: 1fr 32px; }
+    li.row { grid-template-columns: 1fr 32px; grid-template-columns: subgrid; }
     li.row time { grid-row: 1; }
     li.row p.text { grid-column: 1; grid-row: 2; }
     li.row button { grid-column: 2; grid-row: 1 / 3; }
@@ -42,7 +46,7 @@ const STYLE = `
   @keyframes arrive { from { background: color-mix(in srgb, var(--primary-color) 22%, transparent); } }
   @media (prefers-reduced-motion: reduce) { li.row.new { animation: none; } }
   time {
-    padding-top: 2px; font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums;
+    white-space: nowrap; padding-top: 2px; font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums;
   }
   li.active time { color: var(--primary-color); }
   p.text { margin: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
