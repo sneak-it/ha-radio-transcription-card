@@ -18,16 +18,20 @@ jobs:
           category: plugin
           comment: "false"
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Card behaviour checks
-        run: |
-          out="$(google-chrome --headless --no-sandbox --allow-file-access-from-files \
-            --virtual-time-budget=3000 --dump-dom "file://$PWD/test/test.html")"
-          # Only the results block: the page source itself contains the word FAIL.
-          results="$(echo "$out" | sed -n '/<pre id="out">/,/<\/pre>/p')"
-          echo "$results"
-          # The last check prints only if every earlier one ran.
-          echo "$results" | grep -q "PASS empty state" && ! echo "$results" | grep -q "FAIL"
+        run: sh test/run.sh
