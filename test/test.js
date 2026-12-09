@@ -311,6 +311,8 @@ const reconnected = async () => {
   const dropped = e.subs.at(-1),
     second = mount({ entity: ENTITY }, e.hass()),
     mid = e.subs.length;
+  // A real reconnect arrives after the card handled its subscriptions resolving.
+  await wait();
   e.fireReady();
   await wait();
   const fresh = e.subs.slice(mid);
@@ -759,6 +761,60 @@ check("showing the card again keeps the scroll place", () => {
   card.remove();
   document.body.append(card);
   eq(feed.scrollTop, 300, "scrollTop");
+});
+
+check("a subscription that completes after a reconnect is stopped", async () => {
+  const e = env({ manual: true }),
+    card = mount({ entity: ENTITY }, e.hass());
+  const [first] = e.subs;
+  e.fireReady();
+  const second = e.subs[1];
+  second.settle();
+  first.settle();
+  await wait();
+  ok(!first.live && second.live, "only the newest subscription is live");
+  card.remove();
+  await wait();
+  ok(!second.live, "removal left the newest subscription live");
+});
+check("messages from a replaced subscription are ignored", () => {
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass()),
+    old = e.subs[0];
+  card.setConfig({ entity: ENTITY, hours_to_show: 48 });
+  e.push([row(5, "late batch")], { sub: old });
+  ok(spinner(card.shadowRoot), "stopped loading");
+  eq(rows(card.shadowRoot).length, 0, "rows");
+});
+check("a failed subscription is retried a minute later, not on every update", async () => {
+  const e = env({ manual: true }),
+    card = mount({ entity: ENTITY }, e.hass());
+  e.subs[0].fail(new Error("Unknown command."));
+  await wait();
+  card.hass = e.hass();
+  eq(e.subs.length, 1, "subscriptions after an update");
+  await wait(61000);
+  eq(e.subs.length, 2, "subscriptions after a minute");
+  e.subs[1].settle();
+  e.push([row(1, "back")]);
+  eq(texts(card.shadowRoot), ["back"], "rows after the retry");
+});
+check("waits for the history integration before subscribing", () => {
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass({ config: { components: [] } }));
+  eq(e.subs.length, 0, "subscriptions while history loads");
+  ok(spinner(card.shadowRoot), "not loading");
+  card.hass = e.hass();
+  eq(e.subs.length, 1, "subscriptions once history is loaded");
+});
+check("the card notices the sensor appearing", () => {
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass({ states: {} }));
+  card.hass = e.hass();
+  ok(
+    !card.shadowRoot.textContent.includes("Entity not available"),
+    "still says the entity is missing",
+  );
 });
 
 check("listed in the card picker", () => {

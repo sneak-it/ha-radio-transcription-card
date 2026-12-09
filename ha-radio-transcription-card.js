@@ -81,7 +81,7 @@ class RadioTranscriptionsCard extends HTMLElement {
   // The reconnect already dropped the subscription. Before library 9.8, unsubscribing
   // it would send its id, which the new connection has reused.
   _onReady = () => {
-    this._unsub = undefined;
+    this._unsub = this._stop = undefined;
     this._subscribe();
   };
 
@@ -175,7 +175,7 @@ class RadioTranscriptionsCard extends HTMLElement {
   set hass(hass) {
     const old = this._hass;
     this._hass = hass;
-    if (!this._unsub) this._subscribe();
+    if (!this._unsub && !this._loadError) this._subscribe();
     if (!this._feed) this._render();
     else if (
       hass.locale !== old.locale ||
@@ -185,13 +185,18 @@ class RadioTranscriptionsCard extends HTMLElement {
       this._localize();
       for (const row of this._rows.values()) this._localizeRow(row);
       this._render();
+    } else if (!hass.states[this._config.entity] !== !old.states[this._config.entity]) {
+      this._render();
     }
   }
 
   connectedCallback() {
     clearInterval(this._timer);
-    // Ages entries out of the window when nothing new arrives.
-    this._timer = setInterval(() => this._render(), 60000);
+    // Ages entries out of the window when nothing new arrives, and retries a failed subscription.
+    this._timer = setInterval(() => {
+      if (this._loadError) this._subscribe();
+      this._render();
+    }, 60000);
     this._subscribe();
     if (this._feed && this._top) this._feed.scrollTop = this._top;
   }
@@ -206,6 +211,8 @@ class RadioTranscriptionsCard extends HTMLElement {
 
   _subscribe() {
     if (!this._hass || !this._config || !this.isConnected) return;
+    // Until the history integration loads, history/stream is an unknown command.
+    if (!this._hass.config?.components?.includes("history")) return;
     this._unsubscribe();
     // Before library 9.9, changing listeners while "ready" fires skips the next listener.
     if (this._conn !== this._hass.connection) {
@@ -216,7 +223,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     this._loadError = false;
     const { entity, hours_to_show } = this._config;
     const unsub = this._conn.subscribeMessage(
-      (msg) => this._onHistory(msg),
+      (msg) => this._unsub === unsub && this._onHistory(msg),
       {
         type: "history/stream",
         entity_ids: [entity],
@@ -230,16 +237,23 @@ class RadioTranscriptionsCard extends HTMLElement {
       { resubscribe: false },
     ); // A reconnect fires "ready", which subscribes from a fresh start_time.
     this._unsub = unsub;
-    unsub.catch(() => {
-      if (this._unsub !== unsub) return;
-      this._loadError = true;
-      this._render();
-    });
+    unsub.then(
+      (stop) => {
+        if (this._unsub === unsub) this._stop = stop;
+        else stop().catch(() => {});
+      },
+      () => {
+        if (this._unsub !== unsub) return;
+        this._unsub = undefined;
+        this._loadError = true;
+        this._render();
+      },
+    );
   }
 
   _unsubscribe() {
-    this._unsub?.then((stop) => stop()).catch(() => {});
-    this._unsub = undefined;
+    this._stop?.().catch(() => {});
+    this._unsub = this._stop = undefined;
   }
 
   _onHistory(msg) {
