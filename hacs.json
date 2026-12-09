@@ -1,3 +1,4 @@
 {
-  "name": "Radio Transcription Card"
+  "name": "Radio Transcription Card",
+  "homeassistant": "2023.7.0"
 }
