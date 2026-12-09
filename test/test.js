@@ -142,7 +142,8 @@ const throws = (config, message) => {
 const env = ({ manual = false } = {}) => {
   const subs = [],
     calls = [],
-    ready = [];
+    ready = [],
+    config = { time_zone: "America/New_York", components: ["history"] };
   const connection = {
     subscribeMessage: (cb, msg, opts) =>
       new Promise((resolve, reject) => {
@@ -173,7 +174,8 @@ const env = ({ manual = false } = {}) => {
         return { url: msg.media_content_id.split("/").pop() };
       },
       ...extra,
-      config: { time_zone: "America/New_York", components: ["history"], ...extra.config },
+      // One object, as Home Assistant replaces config only when it changes.
+      config: extra.config ? { ...config, ...extra.config } : config,
     }),
     // History batches carry start_time; live updates carry only states.
     push: (rows, { live = false, sub = subs.at(-1), id = ENTITY } = {}) =>
@@ -979,6 +981,29 @@ check("the frequency follows the number format", () => {
     );
   e.push([row(1, "x")]);
   eq(card.shadowRoot.querySelector(".freq").textContent, "155,1075 MHz", "badge");
+});
+
+check("after a restart, history loading late is picked up at once", async () => {
+  const e = env({ manual: true }),
+    card = mount({ entity: ENTITY }, e.hass());
+  e.subs[0].settle();
+  await wait();
+  e.fireReady();
+  e.subs[1].fail(new Error("Unknown command."));
+  await wait();
+  card.hass = e.hass({ config: { components: [] } });
+  eq(e.subs.length, 2, "subscriptions while history loads");
+  card.hass = e.hass({ config: { components: ["history"] } });
+  eq(e.subs.length, 3, "subscriptions once history loads");
+});
+check("a highlight doesn't replay when its row is rebuilt", () => {
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass());
+  e.push([row(60, "old")]);
+  e.push([row(1, "live")], { live: true });
+  card.hass = e.hass({ states: {} });
+  card.hass = e.hass();
+  ok(!card.shadowRoot.querySelector("li.new"), "row highlighted again");
 });
 
 check("listed in the card picker", () => {

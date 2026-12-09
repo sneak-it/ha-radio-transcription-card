@@ -182,7 +182,8 @@ class RadioTranscriptionsCard extends HTMLElement {
   set hass(hass) {
     const old = this._hass;
     this._hass = hass;
-    if (!this._unsub && !this._loadError) this._subscribe();
+    // After a failure, retry when config changes: Home Assistant replaces it as integrations load.
+    if (!this._unsub && (!this._loadError || hass.config !== old?.config)) this._subscribe();
     if (!this._feed) this._render();
     else if (
       hass.locale !== old.locale ||
@@ -462,7 +463,8 @@ class RadioTranscriptionsCard extends HTMLElement {
       nodes.push(li);
     } else {
       let lastDay = today;
-      for (const { e, isNew, ts } of shown) {
+      for (const t of shown) {
+        const { e, ts } = t;
         const d = this._date.format(ts);
         if (d !== lastDay) {
           const li = this._days.get(d) || this._note("day", ""),
@@ -473,7 +475,9 @@ class RadioTranscriptionsCard extends HTMLElement {
         }
         lastDay = d;
         const k = key(e);
-        const row = this._rows.get(k) || this._row(e, isNew);
+        const row = this._rows.get(k) || this._row(e, t.isNew);
+        // A rebuilt row isn't highlighted again.
+        t.isNew = false;
         rows.set(k, row);
         nodes.push(row);
       }
