@@ -451,6 +451,79 @@ check("at the top, a new transmission shows", () => {
   eq(feed.querySelector("li.row p").textContent, "newest", "first row");
 });
 
+check("a re-render with nothing new leaves the list untouched", () => {
+  const e = env(), card = mount({ entity: ENTITY }, e.hass());
+  e.push([row(5, "today"), row(60 * 13, "yesterday")]);
+  const watch = new MutationObserver(() => {});
+  watch.observe(card.shadowRoot.querySelector("ol"), { childList: true });
+  e.push([row(5, "today")], { live: true });
+  eq(watch.takeRecords().length, 0, "list changes");
+});
+check("a new transmission adds only its own row", () => {
+  const e = env(), card = mount({ entity: ENTITY }, e.hass());
+  e.push([row(5, "a"), row(6, "b")]);
+  const watch = new MutationObserver(() => {});
+  watch.observe(card.shadowRoot.querySelector("ol"), { childList: true });
+  e.push([row(1, "new")], { live: true });
+  const records = watch.takeRecords(), added = records.flatMap((r) => [...r.addedNodes]);
+  eq([added.length, records.flatMap((r) => [...r.removedNodes]).length], [1, 0], "added and removed nodes");
+  eq(added[0].querySelector("p").textContent, "new", "added row");
+});
+check("a highlight doesn't replay on later re-renders", async () => {
+  const e = env(), card = mount({ entity: ENTITY }, e.hass());
+  e.push([row(60, "old")]);
+  e.push([row(1, "live")], { live: true });
+  const li = card.shadowRoot.querySelector("li.new");
+  // Sent by hand: headless runs render no frames during the checks.
+  li.dispatchEvent(new AnimationEvent("animationend"));
+  e.push([row(1, "live")], { live: true });
+  eq(li.getAnimations().length, 0, "running animations");
+});
+check("a highlight doesn't replay when the card is shown again", () => {
+  const e = env(), card = mount({ entity: ENTITY }, e.hass());
+  e.push([row(60, "old")]);
+  e.push([row(1, "live")], { live: true });
+  const li = card.shadowRoot.querySelector("li.new");
+  // Sent by hand: headless runs render no frames during the checks.
+  li.dispatchEvent(new AnimationEvent("animationend"));
+  card.remove();
+  document.body.append(card);
+  ok(!li.classList.contains("new"), "row still marked new");
+  eq(li.getAnimations().length, 0, "running animations");
+});
+check("a late transmission above the visible rows keeps the place", () => {
+  const e = env(), card = mount({ entity: ENTITY }, e.hass());
+  e.push(Array.from({ length: 40 }, (_, i) => row(i + 1, `r${i}`)));
+  const feed = card.shadowRoot.querySelector("ol"), held = rows(card.shadowRoot)[20];
+  feed.scrollTop = 600;
+  const was = held.offsetTop - feed.scrollTop;
+  e.push([row(5.5, "late")], { live: true });
+  eq(held.offsetTop - feed.scrollTop, was, "held row's place");
+});
+check("after midnight the dividers relabel without moving rows", () => {
+  const e = env(), card = mount({ entity: ENTITY, hours_to_show: 96 }, e.hass({ config: { time_zone: "UTC" } }));
+  e.push([at(day(0), "10:00:00", "today"), at(day(1), "10:00:00", "yesterday")]);
+  const root = card.shadowRoot, watch = new MutationObserver(() => {});
+  watch.observe(root.querySelector("ol"), { childList: true });
+  setNow(NOW + 864e5);
+  e.push([at(day(0), "10:00:00", "today")], { live: true });
+  const labels = [...root.querySelectorAll("li.day")].map((li) => li.textContent);
+  eq(labels[0], "Yesterday", "first divider");
+  ok(labels[1] && labels[1] !== "Yesterday", "second divider names its day");
+  eq(watch.takeRecords().flatMap((r) => [...r.removedNodes]).filter((n) => n.classList.contains("row")).length, 0, "rows removed");
+});
+check("showing the card again keeps the scroll place", () => {
+  const e = env(), card = mount({ entity: ENTITY }, e.hass());
+  e.push(Array.from({ length: 40 }, (_, i) => row(i + 1, `r${i}`)));
+  const feed = card.shadowRoot.querySelector("ol");
+  feed.scrollTop = 300;
+  // Sent by hand: headless runs render no frames during the checks.
+  feed.dispatchEvent(new Event("scroll"));
+  card.remove();
+  document.body.append(card);
+  eq(feed.scrollTop, 300, "scrollTop");
+});
+
 check("listed in the card picker", () => {
   const entry = (window.customCards || []).find((c) => c.type === "radio-transcriptions-card");
   ok(entry?.preview === true && !!entry.name, "missing or no preview");

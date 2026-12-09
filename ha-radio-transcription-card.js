@@ -19,7 +19,7 @@ const STYLE = `
   .freq[hidden], .count[hidden] { display: none; }
   ol {
     list-style: none; margin: 0; padding: 0 8px 8px; max-height: 420px; overflow-y: auto;
-    scrollbar-width: thin; border-top: 1px solid var(--divider-color);
+    scrollbar-width: thin; border-top: 1px solid var(--divider-color); overflow-anchor: none;
   }
   li.row {
     display: grid; grid-template-columns: 4.6em 1fr 32px; column-gap: 12px; align-items: start;
@@ -160,6 +160,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     // Ages entries out of the window when nothing new arrives.
     this._timer = setInterval(() => this._render(), 60000);
     this._subscribe();
+    if (this._feed && this._top) this._feed.scrollTop = this._top;
   }
 
   disconnectedCallback() {
@@ -209,9 +210,10 @@ class RadioTranscriptionsCard extends HTMLElement {
     // History batches carry start_time; live changes don't, and only those are highlighted.
     const isNew = !("start_time" in msg);
     for (const { a } of msg.states?.[this._config.entity] || []) {
-      if (!Number.isFinite(Date.parse(a?.timestamp))) continue;
+      const ts = Date.parse(a?.timestamp);
+      if (!Number.isFinite(ts)) continue;
       const k = key(a);
-      if (!this._transmissions.has(k)) this._transmissions.set(k, { e: a, isNew });
+      if (!this._transmissions.has(k)) this._transmissions.set(k, { e: a, isNew, ts });
     }
     this._render();
   }
@@ -229,6 +231,9 @@ class RadioTranscriptionsCard extends HTMLElement {
       </ha-card>`;
     [this._title, this._count, this._n, this._period, this._freq, this._feed] = ["h2", "p.count", ".n", ".period", ".freq", "ol"].map((s) => root.querySelector(s));
     this._rows = new Map();
+    this._days = new Map();
+    // Read here, as a removed card's list already reports 0.
+    this._feed.addEventListener("scroll", () => { this._top = this._feed.scrollTop; }, { passive: true });
     this._localize();
     this._audio = new Audio();
     for (const ev of ["play", "pause", "ended", "timeupdate", "durationchange", "error"]) {
@@ -270,8 +275,8 @@ class RadioTranscriptionsCard extends HTMLElement {
     if (!this._feed) this._build();
     const { entity, title, hours_to_show, max_transmissions, show_frequency } = this._config;
     const cutoff = Date.now() - hours_to_show * 3600000;
-    for (const [k, t] of this._transmissions) if (!(Date.parse(t.e.timestamp) > cutoff)) this._transmissions.delete(k);
-    const recent = [...this._transmissions.values()].sort((x, y) => Date.parse(y.e.timestamp) - Date.parse(x.e.timestamp));
+    for (const [k, t] of this._transmissions) if (!(t.ts > cutoff)) this._transmissions.delete(k);
+    const recent = [...this._transmissions.values()].sort((x, y) => y.ts - x.ts);
     const shown = max_transmissions ? recent.slice(0, max_transmissions) : recent;
     const n = recent.length;
     this._title.textContent = title;
@@ -286,7 +291,7 @@ class RadioTranscriptionsCard extends HTMLElement {
     const today = this._date.format(Date.now());
     // Date-only strings parse as UTC midnight, so this is exactly one calendar day back, DST or not.
     const yesterday = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
-    const rows = new Map();
+    const rows = new Map(), days = new Map();
     const nodes = [];
     if (!this._hass.states[entity]) {
       nodes.push(this._note("empty", this._t("ui.panel.lovelace.warning.entity_not_found", `Entity not available: ${entity}`, { entity })));
@@ -298,9 +303,14 @@ class RadioTranscriptionsCard extends HTMLElement {
       nodes.push(li);
     } else {
       let lastDay = today;
-      for (const { e, isNew } of shown) {
-        const ts = Date.parse(e.timestamp), d = this._date.format(ts);
-        if (d !== lastDay) nodes.push(this._note("day", d === yesterday ? this._yesterday : this._day(ts)));
+      for (const { e, isNew, ts } of shown) {
+        const d = this._date.format(ts);
+        if (d !== lastDay) {
+          const li = this._days.get(d) || this._note("day", ""), label = d === yesterday ? this._yesterday : this._day(ts);
+          if (li.textContent !== label) li.textContent = label;
+          days.set(d, li);
+          nodes.push(li);
+        }
         lastDay = d;
         const k = key(e);
         const row = this._rows.get(k) || this._row(e, isNew);
@@ -310,20 +320,27 @@ class RadioTranscriptionsCard extends HTMLElement {
       if (!recent.length) nodes.push(this._note("empty", this._t("ui.components.logbook.entries_not_found", "No activity found.")));
     }
     this._rows = rows;
+    this._days = days;
     // A row past the maximum or out of the window takes its player controls with it.
     if (this._active && ![...rows.values()].includes(this._active)) {
       this._audio.pause();
       this._active.classList.remove("active", "playing");
       this._active = undefined;
     }
-    // Detaching rows drops focus and, if a row had it, the scroll position. Below the top, the
-    // first shown row stays put; at the top, new rows show.
-    const feed = this._feed, top = feed.scrollTop, focused = this.shadowRoot.activeElement;
-    const anchor = feed.querySelector("li.row"), from = anchor?.offsetTop;
-    // One call, so a playing row is moved rather than removed and keeps playing.
-    feed.replaceChildren(...nodes);
+    // Below the top, the first visible row stays put; at the top, new rows show.
+    const feed = this._feed, top = feed.scrollTop, edge = feed.getBoundingClientRect().top;
+    const anchor = top < 1 ? undefined : [...feed.querySelectorAll("li.row")].find((li) => li.getBoundingClientRect().bottom > edge);
+    const from = anchor?.offsetTop;
+    this._place(nodes);
     feed.scrollTop = top < 1 ? 0 : top + (anchor?.parentNode === feed ? anchor.offsetTop - from : 0);
-    if (focused?.isConnected) focused.focus({ preventScroll: true });
+  }
+
+  // Rows that stay are never detached, so they keep focus, playback and their highlight.
+  _place(nodes) {
+    const keep = new Set(nodes);
+    for (const child of [...this._feed.children]) if (!keep.has(child)) child.remove();
+    let at = this._feed.firstChild;
+    for (const node of nodes) node === at ? (at = at.nextSibling) : this._feed.insertBefore(node, at);
   }
 
   _note(cls, text) {
@@ -336,6 +353,7 @@ class RadioTranscriptionsCard extends HTMLElement {
   _row(e, isNew) {
     const li = document.createElement("li");
     li.className = isNew ? "row new" : "row";
+    li.addEventListener("animationend", () => li.classList.remove("new"), { once: true });
     const time = document.createElement("time");
     time.dateTime = e.timestamp;
     const text = document.createElement("p");
