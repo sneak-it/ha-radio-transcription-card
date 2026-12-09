@@ -28,7 +28,8 @@ editor, or in YAML.
 It shows the history of the app's **Radio Transcription** sensor, which the app
 creates through MQTT discovery on its "RTL-FM Scanner" device. Keep that sensor
 in the recorder; it is by default. The recorder decides how far back history
-goes: 10 days, unless you change its `purge_keep_days`.
+goes: 10 days, unless you change its `purge_keep_days`. The card also needs the
+history integration, which `default_config` includes.
 
 Playback needs `audio_recording: true` in the app. Transmissions older than the
 app's `audio_retention_days` still show their text, but can't be played.

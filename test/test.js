@@ -143,7 +143,7 @@ const env = ({ manual = false } = {}) => {
   const subs = [],
     calls = [],
     ready = [],
-    config = { time_zone: "America/New_York", components: ["history"] };
+    config = { time_zone: "America/New_York", components: ["history"], state: "RUNNING" };
   const connection = {
     subscribeMessage: (cb, msg, opts) =>
       new Promise((resolve, reject) => {
@@ -813,11 +813,24 @@ check("a failed subscription is retried a minute later, not on every update", as
 });
 check("waits for the history integration before subscribing", () => {
   const e = env(),
-    card = mount({ entity: ENTITY }, e.hass({ config: { components: [] } }));
+    card = mount({ entity: ENTITY }, e.hass({ config: { components: [], state: "STARTING" } }));
   eq(e.subs.length, 0, "subscriptions while history loads");
   ok(spinner(card.shadowRoot), "not loading");
   card.hass = e.hass();
   eq(e.subs.length, 1, "subscriptions once history is loaded");
+});
+check("without the history integration, the card says it can't load history", () => {
+  const e = env(),
+    card = mount({ entity: ENTITY }, e.hass({ config: { components: [] } }));
+  eq(e.subs.length, 0, "subscriptions");
+  eq(card.shadowRoot.querySelector("li.empty")?.textContent, "Unable to load history", "message");
+  const open = mount({ entity: ENTITY }, e.hass({ config: { components: [], state: "STARTING" } }));
+  open.hass = e.hass({ config: { components: [] } });
+  eq(
+    open.shadowRoot.querySelector("li.empty")?.textContent,
+    "Unable to load history",
+    "once started",
+  );
 });
 check("the card notices the sensor appearing", () => {
   const e = env(),
@@ -1029,7 +1042,7 @@ check("after a restart, history loading late is picked up at once", async () => 
   e.fireReady();
   e.subs[1].fail(new Error("Unknown command."));
   await wait();
-  card.hass = e.hass({ config: { components: [] } });
+  card.hass = e.hass({ config: { components: [], state: "STARTING" } });
   eq(e.subs.length, 2, "subscriptions while history loads");
   card.hass = e.hass({ config: { components: ["history"] } });
   eq(e.subs.length, 3, "subscriptions once history loads");

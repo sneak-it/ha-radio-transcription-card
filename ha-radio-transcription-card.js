@@ -197,8 +197,6 @@ class RadioTranscriptionsCard extends HTMLElement {
   set hass(hass) {
     const old = this._hass;
     this._hass = hass;
-    // After a failure, retry when config changes: Home Assistant replaces it as integrations load.
-    if (!this._unsub && (!this._loadError || hass.config !== old?.config)) this._subscribe();
     if (!this._feed) this._render();
     else if (
       hass.locale !== old.locale ||
@@ -211,6 +209,8 @@ class RadioTranscriptionsCard extends HTMLElement {
     } else if (!hass.states[this._config.entity] !== !old.states[this._config.entity]) {
       this._render();
     }
+    // After a failure, retry when config changes: Home Assistant replaces it as integrations load.
+    if (!this._unsub && (!this._loadError || hass.config !== old?.config)) this._subscribe();
   }
 
   connectedCallback() {
@@ -235,7 +235,14 @@ class RadioTranscriptionsCard extends HTMLElement {
   _subscribe() {
     if (!this._hass || !this._config || !this.isConnected) return;
     // Until the history integration loads, history/stream is an unknown command.
-    if (!this._hass.config?.components?.includes("history")) return;
+    if (!this._hass.config?.components?.includes("history")) {
+      // Once Home Assistant has started, history isn't coming.
+      if (this._hass.config.state === "RUNNING") {
+        this._loadError = true;
+        this._render();
+      }
+      return;
+    }
     this._unsubscribe();
     // Before library 9.9, changing listeners while "ready" fires skips the next listener.
     if (this._conn !== this._hass.connection) {
