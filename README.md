@@ -48,6 +48,12 @@ max_transmissions: 50
 show_frequency: true
 ```
 
+## Development
+
+The checks in `test/test.html` run in headless Chrome: `sh test/run.sh`. Set
+`CHROME` to a Chrome or chrome-headless-shell binary if `google-chrome` isn't on
+your PATH.
+
 ## Support
 
 Report bugs in [GitHub issues](https://github.com/sneak-it/ha-radio-transcription-card/issues).
