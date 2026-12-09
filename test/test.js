@@ -966,6 +966,44 @@ check("in a narrow card the text sits under the time", () => {
   ok(text.top >= time.bottom - 1, "text beside the time");
   eq(Math.round(text.left), Math.round(time.left), "text start");
 });
+// A card in a box of the given height (0 for none), as Home Assistant lays it out.
+const sized = (height, layout, config, count) => {
+  const box = document.createElement("div");
+  if (height) box.style.height = `${height}px`;
+  document.body.append(box);
+  const e = env(),
+    card = mount({ entity: ENTITY, ...config }, e.hass(), box);
+  card.layout = layout;
+  e.push(Array.from({ length: count }, (_, i) => row(i + 1, `r${i}`)));
+  const list = card.shadowRoot.querySelector("ol"),
+    size = {
+      card: card.shadowRoot.querySelector("ha-card").getBoundingClientRect(),
+      list: list.getBoundingClientRect(),
+      row: rows(card.shadowRoot)[0].getBoundingClientRect().height,
+      scrolls: list.scrollHeight > list.clientHeight,
+    };
+  box.remove();
+  return size;
+};
+check("a card given a height in sections view fits its list to it", () => {
+  const rows4 = { grid_options: { rows: 4 } };
+  const short = sized(300, "grid", rows4, 30);
+  ok(short.list.bottom <= short.card.bottom + 0.5, "last rows cut off");
+  ok(short.scrolls, "list doesn't scroll");
+  const tall = sized(800, "grid", rows4, 30);
+  eq(Math.round(tall.list.bottom), Math.round(tall.card.bottom), "list bottom");
+  eq(sized(800, "grid", rows4, 2).row, sized(0, undefined, {}, 2).row, "row height");
+});
+check("without a set height the list stays at most 420px tall", () => {
+  for (const [name, layout, config] of [
+    ["masonry", undefined, {}],
+    ["sections with automatic rows", "grid", {}],
+    ["masonry with rows from sections", undefined, { grid_options: { rows: 4 } }],
+  ]) {
+    const { list } = sized(0, layout, config, 30);
+    ok(list.height < 440, `${name}: list height ${list.height}`);
+  }
+});
 
 check("a cleared show_frequency shows the badge", () => {
   const e = env(),

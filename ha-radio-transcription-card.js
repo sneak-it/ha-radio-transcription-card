@@ -3,7 +3,9 @@
 // they stay behind its login.
 
 const STYLE = `
-  ha-card { height: 100%; overflow: hidden; container-type: inline-size; }
+  ha-card {
+    height: 100%; overflow: hidden; container-type: inline-size; display: flex; flex-direction: column;
+  }
   header { display: flex; align-items: center; gap: 12px; padding: 16px 16px 12px; }
   .badge {
     display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%;
@@ -22,6 +24,7 @@ const STYLE = `
     scrollbar-width: thin; border-top: 1px solid var(--divider-color); overflow-anchor: none;
     display: grid; grid-template-columns: max-content 1fr 32px; column-gap: 12px;
   }
+  :host([fit]) ol { max-height: none; }
   /* The list sizes the time column for every row; without subgrid, each row sizes its own. */
   li.row {
     grid-column: 1 / -1; display: grid; grid-template-columns: max-content 1fr 32px;
@@ -167,6 +170,8 @@ class RadioTranscriptionsCard extends HTMLElement {
       max_transmissions: set(max) ? max : undefined,
       show_frequency: set(freq) ? freq : true,
     };
+    this._gridRows = config.grid_options?.rows;
+    this._fit();
     if (prev && (prev.entity !== entity || prev.hours_to_show !== this._config.hours_to_show)) {
       this._transmissions.clear();
       this._loaded = false;
@@ -177,6 +182,16 @@ class RadioTranscriptionsCard extends HTMLElement {
 
   getCardSize() {
     return 6;
+  }
+
+  set layout(layout) {
+    this._layout = layout;
+    this._fit();
+  }
+
+  // Sections view sets layout to "grid", and fixes the card's height when grid_options.rows is a number.
+  _fit() {
+    this.toggleAttribute("fit", this._layout === "grid" && typeof this._gridRows === "number");
   }
 
   set hass(hass) {
