@@ -1122,6 +1122,13 @@ check("empty state", () => {
   eq(card.shadowRoot.querySelector("li.empty").textContent, "No activity found.", "message");
 });
 
+// Errors thrown in handlers and timers, and unhandled rejections, never reach the check.
+const stray = [];
+addEventListener("error", (ev) => stray.push(ev.message));
+addEventListener("unhandledrejection", (ev) =>
+  stray.push(`Uncaught (in promise) ${ev.reason?.message ?? ev.reason}`),
+);
+
 // Runs once the card script has loaded.
 addEventListener("load", async () => {
   const lines = [];
@@ -1129,15 +1136,20 @@ addEventListener("load", async () => {
   for (const { name, fn } of checks) {
     setNow(NOW);
     FakeAudio.hold = false;
+    let error;
     try {
       await fn();
-      passed++;
-      lines.push(`PASS ${name}`);
     } catch (err) {
-      lines.push(`FAIL ${name}: ${err?.message ?? err}`);
+      error = err?.message ?? String(err);
     }
     mounted.splice(0).forEach((c) => c.remove());
     await wait();
+    if (stray.length) error ??= stray.join("; ");
+    stray.length = 0;
+    if (error === undefined) {
+      passed++;
+      lines.push(`PASS ${name}`);
+    } else lines.push(`FAIL ${name}: ${error}`);
   }
   lines.push(`DONE ${passed}/${checks.length}`);
   document.getElementById("out").textContent = "\n" + lines.join("\n") + "\n";
